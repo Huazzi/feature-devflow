@@ -11,33 +11,29 @@
 | # | User operation | Expected result |
 | --- | --- | --- |
 
-## Constraints and Non-Goals
+## Constraints, Non-Goals, and Repository Rules
 
--
-
-## Written Repository Rules
-
-- Found (paths):
-- None found: create `.planning/conventions.md` from the template
+- Constraints / non-goals:
+- Written rules (paths, or `.planning/conventions.md` if none):
 
 ## Clarification Log
 
-Record each accepted answer as `Q -> A` with the date. Unanswered user decisions stay as `[NEEDS CLARIFICATION: ...]`; technical facts go into the checks below.
+Record answers as `Q -> A` (date). Unanswered user decisions stay `[NEEDS CLARIFICATION: ...]`.
 
 -
 
 ## Technical Checks
 
-Single source of truth for check actions and status (evidence lives in `findings.md`; follow `references/clarification.md`).
+Single source of truth for check actions/status (evidence stays in `findings.md`; follow `references/clarification.md`).
 
-| ID | Missing evidence | Next action and executor / input provider | Completion condition and due step | Affected modules / choices; consequence if false | Status / result link in findings.md |
+| ID | Missing evidence | Next action & owner | Completion condition & due step | Affected modules & consequence if false | Status / findings link |
 | --- | --- | --- | --- | --- | --- |
 
 ## Modules
 
-Acceptance scenarios use Given / When / Then. Risk is `high-risk` or `standard` (sets Step 2 lens counts). Verification states follow "Readiness and Verification States" in the feature-devflow skill.
+Scenarios use Given / When / Then. Risk: `high-risk` or `standard` (sets Step 2 lens count). Verification states follow `references/execution.md` (`pending` / `verified` / `partial` / `failed`; only `verified` is done).
 
-| Module | Responsibility | Risk | Depends on / joint decision IDs | Acceptance scenarios | Independent verification | Contracts to confirm | Step 2 | Step 4 | Verification |
+| Module | Responsibility | Risk | Depends on / joint IDs | Acceptance scenarios | Independent verification | Contracts to confirm | Step 2 | Step 4 | Verification |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## Approval Gates
@@ -47,7 +43,7 @@ Acceptance scenarios use Given / When / Then. Risk is `high-risk` or `standard` 
 | 1 | Plan approval (module split and plan) | pending | pending |
 | 2 | Review disposition | pending | pending |
 
-Record direction approval separately; Gate 1 stays pending until implementation readiness (see the feature-devflow skill).
+Record direction approval separately; Gate 1 completes only with implementation readiness (`SKILL.md`).
 
 ## Steps
 
@@ -58,24 +54,6 @@ Record direction approval separately; Gate 1 stays pending until implementation 
 - [ ] 5. Verification and review complete, Gate 2 approved
 - [ ] Final summary delivered
 
-## Step Notes
-
-### Step 1: Explore and Split
-
--
-
-### Step 2: Reuse and Decisions
-
--
-
-### Step 3: Plan
-
--
-
-### Step 4: Implementation
-
--
-
-### Step 5: Verification and Review
+## Notes (material decisions or deviations only)
 
 -

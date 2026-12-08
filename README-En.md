@@ -108,8 +108,8 @@ plugins/
     claude-agents/                          # Generated Claude Code read-only subagents
     skills/
       feature-devflow/                      # Self-contained main Skill
-        SKILL.md                            # Orchestrator instructions
-        references/                         # Dispatch, clarification, and decision-evidence refs (3)
+        SKILL.md                            # Orchestrator instructions (slim state machine & red lines)
+        references/                         # Stage-loaded references (4: dispatch / clarification / decision-evidence / execution)
         roles/                              # Single-source child role specs (4)
         templates/                          # Shared planning templates (7)
 docs/                                       # Redesign notes and acceptance cases

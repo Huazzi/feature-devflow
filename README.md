@@ -108,8 +108,8 @@ plugins/
     claude-agents/                          # Claude Code 原生只读子 Agent（由 sync-agents.py 生成）
     skills/
       feature-devflow/                      # 完全自包含的主 Skill
-        SKILL.md                            # 编排器主指令
-        references/                         # 派发、澄清与决策证据参考（3 份）
+        SKILL.md                            # 编排器主指令（轻量状态机与硬红线）
+        references/                         # 按阶段按需加载的参考（4 份：dispatch / clarification / decision-evidence / execution）
         roles/                              # 子角色单一真相源（4 份）
         templates/                          # 规划文件模板（7 份）
 docs/                                       # 改造设计与验收用例

@@ -1,103 +1,64 @@
 # Findings
 
-## Verified Facts
+Keep entries concise (bullets, not essays). Omit optional subsections when they do not apply. Never paste full raw subagent reports or invent strawman alternatives to fill a table.
 
-- 
+## Verified Facts & Repository Rules
 
-## Written Repository Rules and Conventions
-
-- 
+- Rules / conventions (paths):
+- Entry points, callers, and verified facts (path + what it proves):
 
 ## Decision Inputs
 
-Classify per `references/decision-evidence.md` (business requirement, current explicit technical constraint, historical choice, verified repository fact); keep assumptions and unknowns separate.
+Classify per `references/decision-evidence.md` (`business requirement`, `current constraint`, `historical choice`, `verified fact`); list assumptions and unknowns separately below.
 
-| ID | Input and type | Source (file:line, wording) | Evidence / current applicability | Decision or question |
-| --- | --- | --- | --- | --- |
+| ID | Input & type | Source (file:line, wording) | Applicability / decision or question |
+| --- | --- | --- | --- |
 
-## Entry Points and Data Flow
-
-- 
+- Assumptions / unknowns:
 
 ## Module: <name>
 
-### Reuse Comparison
+### Reuse & Recommendation
 
-| Need | Existing implementation (path) | Decision: reuse / extend / new | Evidence or reason |
+| Need | Existing path / primitive (+ caller) | reuse / extend / new | Evidence or reason |
 | --- | --- | --- | --- |
 
-Describe behavioral needs before selecting primitives. For applicable state, atomicity, or throttling needs, cite a reusable module, component, or class and an existing caller.
+- Recommendation & lowest sufficient rung (1–6):
+- Gap & remedy (only when adding complexity):
+- Not doing / user decisions (`[NEEDS CLARIFICATION: ...]`) / check IDs:
+- Essential files:
 
-### State and Failure Requirements (when applicable)
+### State & Failure Requirements (stateful modules only; omit otherwise)
 
-| State / operation | Lifetime and loss behavior | Required atomicity and source | Uncertain result / retry behavior | Audit retention | Unknowns |
+| State / op | Lifetime & loss | Atomicity & source | Timeout / retry | Audit retention | Unknowns |
 | --- | --- | --- | --- | --- | --- |
 
-### Candidate Comparison
+### Candidate Comparison (only when a real trade-off exists or simplest candidate is insufficient; omit if simplest suffices)
 
-| Candidate | Requirements / constraints addressed (input IDs) | Sufficient / insufficient / unknown | Evidence or concrete gap | Remedy and cost if needed |
+| Candidate | Input IDs | Sufficient / insufficient / unknown | Concrete gap or evidence | Remedy & cost |
 | --- | --- | --- | --- | --- |
 
-### Public Practice (general technical problems only)
+### Public Practice (general technical problems only; omit otherwise)
 
-Explain concrete solutions before listing supporting capability or safety references. Use problem-relevant dimensions; a source can be official and still describe engineering practice. No fixed number of examples or alternatives is required.
-
-| Candidate / reference project or account | Mechanism, typical flow, and problem addressed | Integration cost / changed user behavior | Fit, limitations, and evidence IDs; demonstrated versus inferred |
+| Source / project | Mechanism & flow | Fit, limits, demonstrated vs inferred | Source link & evidence role |
 | --- | --- | --- | --- |
 
-| Evidence ID / open question | Source link or code locator/version | Source form / evidence role | Accessed or supplied | Supported claim and limits | Applicability / remaining gap |
-| --- | --- | --- | --- | --- | --- |
+- Research handoff: `supported` / `provisional` / `blocked` (searched scope & missing check IDs if not supported)
 
-- Research handoff: supported for design comparison / provisional / blocked retrieval; explain why
-- Missing direct examples or unanswered choices: searched scope, documented building blocks versus proposed combinations, and technical check IDs
+## Design Couplings & Cross-Module Contracts (omit if none)
 
-### Recommended Approach
-
-- Recommendation:
-- Simplest plausible candidate and sufficiency verdict:
-- Requirement-to-evidence reasoning (gap and remedy only if insufficient):
-- Not doing:
-- User decisions: (write unanswered decisions as `[NEEDS CLARIFICATION: ...]`)
-- Technical evidence: (reference check IDs below; keep essential unresolved choices provisional)
-
-### Essential Files
-
-- 
-
-## Cross-Module Contracts
-
-- 
-
-## Design Couplings
-
-Jointly compare choices that constrain each other before fixing either. Record the requirement/current constraint, affected modules, coherent candidates, and evidence; an earlier provisional choice is not proof of necessity.
-
-- 
-
-## Risks and Open Questions
-
-- 
+-
 
 ## Technical Check Evidence
 
-Keep the action/status in `task_plan.md`. Here record each check's actual evidence and result, including failed or unavailable checks; distinguish verified capability from assumptions and remaining environment checks.
-
-| Check ID | Evidence (file, document, or executed check) | Result and limits | Consequence for the approach |
+| Check ID | Evidence (file, doc, or executed check) | Result & limits | Consequence |
 | --- | --- | --- | --- |
 
 ## Evidence Check Before Gate 1
 
-- Requirement-based reasons for accepting/rejecting candidates:
-- Joint choices reopened or confirmed, and evidence:
-- Source claims and local repair options checked:
-- Outcome: ready for Gate 1 decisions / discussion draft; affected choices remain in Step 2
-- Remaining technical check IDs: (blocking checks versus checks scheduled for later steps)
+- Result: `ready for Gate 1` / `discussion draft (blocking check IDs: ...)`
+- Notes (rejections traced to requirements, couplings checked, local repair cost checked, source claims narrowed):
 
-## Evidence Appendix
+## Evidence Index (compact: ≤ 3 lines per lookup/subagent; no full dumps)
 
-Keep actual research questions/queries, retrieved-source details, and child reports or source-backed excerpts. Record role and scope so the handoff can be inspected. Separate failed retrievals and unverified leads from evidence; do not invent execution records.
-
-- Role / scope:
-- Original question and queries used:
-- Report or evidence-backed excerpt:
-- Sources and limits:
+- Role / scope | Queries & sources | Key verified claim & limit:
