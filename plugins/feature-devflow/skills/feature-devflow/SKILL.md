@@ -4,7 +4,7 @@ description: Use this skill for medium or large feature work that benefits from 
 metadata:
   inspired-by: https://github.com/anthropics/claude-code/tree/main/plugins/feature-dev
   supported-hosts: Codex, Claude Code, Antigravity
-  workflow-version: 1.1.0
+  workflow-version: 1.1.1
 ---
 
 # Feature DevFlow Orchestrator

@@ -113,6 +113,7 @@ plugins/
         roles/                              # Single-source child role specs (4)
         templates/                          # Shared planning templates (7)
 docs/                                       # Redesign notes and acceptance cases
+evals/                                      # Automated evaluation suite (--selftest / offline regression / compare)
 scripts/
   sync-agents.py                            # Generates Claude Code subagents from roles/
   check-plugin.py                           # Multi-host static consistency check
@@ -204,6 +205,17 @@ After updating any Skill, role, template, or host manifest, run the static consi
 
 ```bash
 python3 scripts/check-plugin.py
+python3 evals/run.py --selftest
+```
+
+After changing workflow rules, templates, or role specs, you can run the local automated evaluation suite (see [evals/README.md](evals/README.md)):
+
+```bash
+# Run the 6-case high-signal quick suite (Claude Code CLI)
+python3 evals/run.py --suite quick --arms plugin --model sonnet --judge-model haiku
+
+# Compare baseline vs plugin or two release snapshots (0 API cost)
+python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 ```
 
 `check-plugin.py` compares base semantic versions against `SKILL.md`, so Codex cachebuster suffixes (`+codex.*`) are handled cleanly.

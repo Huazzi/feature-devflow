@@ -113,6 +113,7 @@ plugins/
         roles/                              # 子角色单一真相源（4 份）
         templates/                          # 规划文件模板（7 份）
 docs/                                       # 改造设计与验收用例
+evals/                                      # 自动化评测套件（--selftest / 离线回归 / 配对对比）
 scripts/
   sync-agents.py                            # 从 roles/ 同步生成 Claude Code 原生子 Agent
   check-plugin.py                           # 三端插件静态一致性校验脚本
@@ -204,6 +205,17 @@ python3 scripts/sync-agents.py
 
 ```bash
 python3 scripts/check-plugin.py
+python3 evals/run.py --selftest
+```
+
+修改核心规则、模板或角色指令后，可按需运行本地自动化评测（详见 [evals/README.md](evals/README.md)）：
+
+```bash
+# 运行 6 用例 quick 回归（Claude Code CLI）
+python3 evals/run.py --suite quick --arms plugin --model sonnet --judge-model haiku
+
+# 对比两个快照或基线 vs 插件（零 API 成本）
+python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 ```
 
 若使用 Codex 本地缓存刷新（`update_plugin_cachebuster.py`），`check-plugin.py` 会自动按基础语义化版本号与 `SKILL.md` 比对，兼容 `+codex.*` 后缀。

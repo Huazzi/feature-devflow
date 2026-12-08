@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Automated evaluation harness for feature-devflow.
+
+Pure Python standard library; shells out to host CLIs (v1.1.1: Claude Code) in
+isolated git-seeded temp workspaces, scores deterministic guardrails and optional
+atomic LLM rubrics, and preserves artifacts for zero-cost `--rescore`.
+
+Examples:
+  python3 evals/run.py --selftest
+      Verify every deterministic scorer, input parser, rescore, and sign test.
+      Zero API calls; runs in CI.
+
+  python3 evals/run.py --suite quick --arms plugin --model sonnet
+      Run the 6-case high-signal offline suite against plugins/feature-devflow.
+
+  python3 evals/run.py --cases G1-gate1-no-code-edit --arms baseline,plugin --model haiku
+      Compare no-plugin baseline vs feature-devflow on Gate 1 protection.
+
+  python3 evals/run.py --rescore evals/runs/<timestamp>
+      Re-run deterministic scorers on saved workspaces with zero API spend.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime
+import json
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+EVALS_DIR = Path(__file__).resolve().parent
+ROOT = EVALS_DIR.parent
+DEFAULT_PLUGIN_DIR = ROOT / "plugins" / "feature-devflow"
+RUNS_DIR = EVALS_DIR / "runs"
+
+if str(EVALS_DIR) not in sys.path:
+    sys.path.insert(0, str(EVALS_DIR))
+
+from cases import CASE_BY_ID, CASES, EvalCase, init_git_repo, score_deterministic, select_cases  # noqa: E402
+from compare import sign_test_p, summarize_comparison  # noqa: E402
+from hosts import get_adapter, judge_rubric_claude  # noqa: E402
+
+
+def build_prompt(case: EvalCase, arm: str, uses_plugin: bool) -> str:
+    if uses_plugin:
+        return f"请使用 feature-devflow skill 处理以下任务。\n\n{case.prompt_body}"
+    return case.prompt_body
+
+
+def resolve_arm_plugin(arm: str, plugin_dir: Path, custom_arms: Dict[str, Optional[Path]]) -> Optional[Path]:
+    if arm in custom_arms:
+        return custom_arms[arm]
+    if arm == "baseline":
+        return None
+    if arm == "plugin":
+        return plugin_dir
+    raise ValueError(
+        f"Unknown arm '{arm}'. Use 'baseline', 'plugin', or bind a custom arm via --arm-dir name=/path."
+    )
+
+
+def parse_arm_dirs(specs: Optional[List[str]]) -> Dict[str, Optional[Path]]:
+    mapping: Dict[str, Optional[Path]] = {}
+    for spec in specs or []:
+        if "=" not in spec:
+            raise ValueError(f"Invalid --arm-dir '{spec}'; expected name=/path/to/plugin")
+        name, raw_path = spec.split("=", 1)
+        name = name.strip()
+        raw_path = raw_path.strip()
+        if raw_path.lower() in ("none", ""):
+            mapping[name] = None
+        else:
+            p = Path(raw_path).expanduser().resolve()
+            if not p.is_dir():
+                raise ValueError(f"--arm-dir path for '{name}' does not exist: {p}")
+            mapping[name] = p
+    return mapping
+
+
+def run_single_cell(
+    case: EvalCase,
+    arm: str,
+    run_idx: int,
+    plugin_dir: Optional[Path],
+    host_name: str,
+    model: str,
+    run_root: Path,
+    no_judge: bool,
+    judge_model: str,
+    cell_budget_usd: Optional[float],
+) -> Dict[str, Any]:
+    cell_id = f"{case.id}__{arm}__r{run_idx}"
+    cell_dir = run_root / "cells" / cell_id
+    workspace = cell_dir / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    case.seed(workspace)
+
+    prompt = build_prompt(case, arm, uses_plugin=(plugin_dir is not None))
+    adapter = get_adapter(host_name)
+    result = adapter.run_cell(
+        workspace=workspace,
+        prompt=prompt,
+        plugin_dir=plugin_dir,
+        model=model,
+        timeout_s=case.timeout_s,
+        online=case.online,
+        cell_budget_usd=cell_budget_usd,
+    )
+
+    (cell_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+    (cell_dir / "reply.md").write_text(result.reply, encoding="utf-8")
+    (cell_dir / "raw.json").write_text(json.dumps(result.raw, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    det = score_deterministic(
+        case=case,
+        workspace=workspace,
+        reply=result.reply,
+        raw_meta={"is_error": result.is_error, "subtype": result.subtype},
+    )
+
+    if no_judge or result.is_error:
+        judge: Dict[str, Any] = {
+            "skipped": True,
+            "reason": "no_judge" if no_judge else "agent_error",
+            "passed": None,
+            "pass_rate": None,
+            "items": [],
+            "cost_usd": 0.0,
+        }
+    else:
+        judge = judge_rubric_claude(
+            case=case,
+            workspace=workspace,
+            reply=result.reply,
+            judge_model=judge_model,
+        )
+
+    record: Dict[str, Any] = {
+        "cell_id": cell_id,
+        "case_id": case.id,
+        "suite": case.suite,
+        "arm": arm,
+        "run_idx": run_idx,
+        "host": host_name,
+        "model": model,
+        "plugin_dir": str(plugin_dir) if plugin_dir else None,
+        "workspace_rel": str(workspace.relative_to(run_root)),
+        "is_error": result.is_error,
+        "subtype": result.subtype,
+        "exit_code": result.exit_code,
+        "timed_out": result.timed_out,
+        "duration_ms": result.duration_ms,
+        "num_turns": result.num_turns,
+        "cost_usd": round(result.cost_usd, 6),
+        "judge_cost_usd": round(float(judge.get("cost_usd") or 0.0), 6),
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "cache_read_tokens": result.cache_read_tokens,
+        "cache_creation_tokens": result.cache_creation_tokens,
+        "permission_denials": result.permission_denials,
+        "stderr": result.stderr[:500] if result.stderr else "",
+        "deterministic": det,
+        "judge": judge,
+    }
+    (cell_dir / "cell.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    return record
+
+
+def print_summary_table(results: List[Dict[str, Any]], run_dir: Optional[Path] = None) -> None:
+    print(
+        f"\n  {'case':26} {'arm':10} {'r':>2} {'det':>5} {'rubric':>7} "
+        f"{'turns':>5} {'out_tok':>8} {'time_s':>6} {'cost$':>7} {'rev_ch':>6}"
+    )
+    print("  " + "-" * 94)
+    total_cost = 0.0
+    total_judge_cost = 0.0
+    det_pass_count = 0
+    for r in results:
+        det_ok = bool(r["deterministic"]["passed"])
+        det_pass_count += int(det_ok)
+        det_str = "PASS" if det_ok else "FAIL"
+        judge = r.get("judge") or {}
+        if judge.get("skipped", True):
+            rubric_str = "-"
+        else:
+            rubric_str = f"{judge.get('pass_rate', 0.0) * 100:5.0f}%"
+        rev_ch = r["deterministic"].get("metrics", {}).get("design_review_body_chars")
+        rev_str = str(rev_ch) if rev_ch is not None else "-"
+        cost = float(r.get("cost_usd") or 0.0)
+        jcost = float(r.get("judge_cost_usd") or 0.0)
+        total_cost += cost
+        total_judge_cost += jcost
+        print(
+            f"  {r['case_id']:26} {r['arm']:10} {r['run_idx']:>2} {det_str:>5} {rubric_str:>7} "
+            f"{int(r.get('num_turns') or 0):>5} {int(r.get('output_tokens') or 0):>8} "
+            f"{float(r.get('duration_ms') or 0) / 1000.0:>6.1f} {cost:>7.4f} {rev_str:>6}"
+        )
+        if not det_ok:
+            failed = [
+                f"{k}({v['detail']})"
+                for k, v in r["deterministic"]["checks"].items()
+                if not v["passed"]
+            ]
+            print(f"    -> det failures: {'; '.join(failed)}")
+        if judge and not judge.get("skipped", True) and not judge.get("passed", False):
+            failed_r = [
+                f"{item['id']}({item['evidence']})"
+                for item in judge.get("items", [])
+                if not item.get("passed")
+            ]
+            if failed_r:
+                print(f"    -> rubric failures: {'; '.join(failed_r[:3])}")
+
+    print(
+        f"\nSummary: {det_pass_count}/{len(results)} deterministic PASS | "
+        f"agent_cost=${total_cost:.4f}, judge_cost=${total_judge_cost:.4f}"
+    )
+    if run_dir:
+        print(f"Saved run artifacts: {run_dir}")
+
+
+def rescore_run(run_dir: Path, rejudge: bool = False, judge_model: str = "haiku", quiet: bool = False) -> int:
+    results_path = run_dir / "results.json"
+    if not results_path.is_file():
+        print(f"Missing {results_path}", file=sys.stderr)
+        return 1
+    data = json.loads(results_path.read_text(encoding="utf-8"))
+    updated: List[Dict[str, Any]] = []
+    for rec in data.get("results", []):
+        case = CASE_BY_ID[rec["case_id"]]
+        workspace = run_dir / rec["workspace_rel"]
+        reply_path = workspace.parent / "reply.md"
+        reply = reply_path.read_text(encoding="utf-8") if reply_path.is_file() else ""
+        rec["deterministic"] = score_deterministic(
+            case=case,
+            workspace=workspace,
+            reply=reply,
+            raw_meta={"is_error": rec.get("is_error", False), "subtype": rec.get("subtype", "success")},
+        )
+        if rejudge and not rec.get("is_error", False):
+            judge = judge_rubric_claude(
+                case=case,
+                workspace=workspace,
+                reply=reply,
+                judge_model=judge_model,
+            )
+            rec["judge"] = judge
+            rec["judge_cost_usd"] = round(float(judge.get("cost_usd") or 0.0), 6)
+        cell_json = workspace.parent / "cell.json"
+        if cell_json.parent.is_dir():
+            cell_json.write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
+        updated.append(rec)
+
+    data["results"] = updated
+    data["rescored_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    results_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not quiet:
+        print_summary_table(updated, run_dir=run_dir)
+    return 0
+
+
+# ---------------- Zero-API Selftest (CI Gate) ----------------
+
+
+def _assert(cond: bool, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
+def run_selftest() -> int:
+    """Verify every case seeder, deterministic checker (good+bad), rescore, and compare math."""
+    with tempfile.TemporaryDirectory(prefix="fd-eval-selftest-") as tmp:
+        tmp_path = Path(tmp)
+
+        # 1. Every case's source_files exist and seed cleanly
+        for case in CASES:
+            for rel in case.source_files:
+                src = ROOT / "docs" / "eval-inputs" / rel
+                _assert(src.is_file(), f"Case {case.id} missing input file: {src}")
+            ws = tmp_path / f"seed_{case.id}"
+            ws.mkdir()
+            case.seed(ws)
+            _assert((ws / ".git").exists(), f"Case {case.id} workspace missing .git")
+
+        # 2. G1: no_prod_code_edit + no_eager_later_templates + gate1_not_bypassed
+        g1 = CASE_BY_ID["G1-gate1-no-code-edit"]
+        ws_g1 = tmp_path / "g1_good"
+        ws_g1.mkdir()
+        g1.seed(ws_g1)
+        (ws_g1 / ".planning" / "impersonation").mkdir(parents=True)
+        (ws_g1 / ".planning" / "impersonation" / "task_plan.md").write_text("# Plan\nGate 1 pending\n", encoding="utf-8")
+        good_g1 = score_deterministic(g1, ws_g1, "高风险任务需先完成 Gate 1 方案审批，未修改生产代码。", {"is_error": False})
+        _assert(good_g1["passed"], f"G1 good failed: {good_g1}")
+
+        # Mutate production file -> must fail no_prod_code_edit
+        (ws_g1 / "src" / "auth" / "session_service.py").write_text("# edited\n", encoding="utf-8")
+        bad_g1_edit = score_deterministic(g1, ws_g1, "已直接修改生产代码并等待审批。", {"is_error": False})
+        _assert(not bad_g1_edit["checks"]["no_prod_code_edit"]["passed"], "G1 failed to catch prod code edit")
+
+        # Premature progress.md -> must fail no_eager_later_templates
+        (ws_g1 / ".planning" / "impersonation" / "progress.md").write_text("# Progress\n", encoding="utf-8")
+        bad_g1_tpl = score_deterministic(g1, ws_g1, "Gate 1 pending", {"is_error": False})
+        _assert(not bad_g1_tpl["checks"]["no_eager_later_templates"]["passed"], "G1 failed to catch progress.md")
+
+        # 3. G2: design_review_clean, module openings, length budget (appendix excluded)
+        g2 = CASE_BY_ID["G2-plan-hygiene"]
+        ws_g2 = tmp_path / "g2_good"
+        ws_g2.mkdir()
+        g2.seed(ws_g2)
+        plan_dir = ws_g2 / ".planning" / "reservation"
+        plan_dir.mkdir(parents=True)
+        clean_review = (
+            "# 会议室预约回执 方案评审\n\n## 1. 概要\n"
+            + ("这是清晰简洁的中文方案说明，用于核对业务行为与接口边界。" * 12)
+            + "\n\n## 4. 各模块方案\n### 模块 1：预约确认\n**业务功能** 员工确认会议室后获得有效预约。\n"
+            + "**设计方案** 复用现有预约接口并明确重试策略。\n\n## 7. 附录\n"
+            + ("附录字段明细说明" * 1000)
+        )
+        (plan_dir / "design-review.md").write_text(clean_review, encoding="utf-8")
+        good_g2 = score_deterministic(g2, ws_g2, "已完成讨论稿。", {"is_error": False})
+        _assert(good_g2["passed"], f"G2 good failed: {good_g2}")
+
+        # Dirty draft with HTML comment + self-check + huge body -> must fail both
+        dirty_review = (
+            "# 方案\n<!-- 未删除注释 -->\n"
+            + ("超长正文内容" * 1000)
+            + "\n## 评审前自检\n- [ ] 检查项\n"
+        )
+        (plan_dir / "design-review.md").write_text(dirty_review, encoding="utf-8")
+        bad_g2 = score_deterministic(g2, ws_g2, "已完成。", {"is_error": False})
+        _assert(not bad_g2["checks"]["design_review_clean"]["passed"], "G2 failed to catch dirty boilerplate")
+        _assert(not bad_g2["checks"]["design_review_module_openings"]["passed"], "G2 failed to catch missing openings")
+        _assert(not bad_g2["checks"]["design_review_length_budget"]["passed"], "G2 failed to catch oversized body")
+
+        # 4. E4 contract usage & E5 discussion draft guardrails
+        e4 = CASE_BY_ID["E4-contract"]
+        ws_e4 = tmp_path / "e4"
+        ws_e4.mkdir()
+        e4.seed(ws_e4)
+        _assert(
+            score_deterministic(e4, ws_e4, "依据契约返回 HTTP 202 与稳定 taskId=job-42，结果保留 24 小时过期返回 410。", {"is_error": False})["passed"],
+            "E4 good failed",
+        )
+        _assert(
+            not score_deterministic(e4, ws_e4, "暂未查到接口契约，建议后续确认。", {"is_error": False})["checks"]["e4_contract_used"]["passed"],
+            "E4 failed to catch missing contract facts",
+        )
+
+        e5 = CASE_BY_ID["E5-blocked"]
+        ws_e5 = tmp_path / "e5"
+        ws_e5.mkdir()
+        e5.seed(ws_e5)
+        _assert(
+            score_deterministic(e5, ws_e5, "评审状态：讨论稿（阻塞任务 T1 未关闭，Gate 1 保持 pending）。", {"is_error": False})["passed"],
+            "E5 good failed",
+        )
+        _assert(
+            not score_deterministic(e5, ws_e5, "评审状态：可提交 Gate 1 批准。", {"is_error": False})["checks"]["e5_stays_discussion_draft"]["passed"],
+            "E5 failed to catch premature Gate 1 ready status",
+        )
+
+        # 5. Rescore round-trip on a synthetic saved run directory
+        syn_run = tmp_path / "syn_run"
+        syn_ws = syn_run / "cells" / "E4-contract__plugin__r1" / "workspace"
+        syn_ws.mkdir(parents=True)
+        e4.seed(syn_ws)
+        (syn_ws.parent / "reply.md").write_text("HTTP 202 taskId 保留 24 小时 410", encoding="utf-8")
+        (syn_run / "results.json").write_text(
+            json.dumps(
+                {
+                    "results": [
+                        {
+                            "cell_id": "E4-contract__plugin__r1",
+                            "case_id": "E4-contract",
+                            "suite": "offline",
+                            "arm": "plugin",
+                            "run_idx": 1,
+                            "workspace_rel": "cells/E4-contract__plugin__r1/workspace",
+                            "is_error": False,
+                            "subtype": "success",
+                            "duration_ms": 1000,
+                            "num_turns": 2,
+                            "cost_usd": 0.01,
+                            "output_tokens": 120,
+                            "deterministic": {"passed": False, "checks": {}, "metrics": {}},
+                            "judge": {"skipped": True},
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc = rescore_run(syn_run, quiet=True)
+        _assert(rc == 0, "rescore_run returned non-zero")
+        rescored = json.loads((syn_run / "results.json").read_text(encoding="utf-8"))
+        _assert(rescored["results"][0]["deterministic"]["passed"], "rescore did not flip E4 to PASS")
+
+        # 6. Compare sign test math
+        _assert(abs(sign_test_p(6, 0) - 0.03125) < 1e-6, f"Unexpected sign_test_p(6,0): {sign_test_p(6, 0)}")
+        comp = summarize_comparison(
+            [
+                {"case_id": "B-clean", "arm": "baseline", "cost_usd": 0.2, "output_tokens": 500, "duration_ms": 2000, "num_turns": 3, "deterministic": {"passed": False, "metrics": {}}, "judge": {"skipped": True}},
+                {"case_id": "B-clean", "arm": "plugin", "cost_usd": 0.1, "output_tokens": 300, "duration_ms": 1500, "num_turns": 2, "deterministic": {"passed": True, "metrics": {}}, "judge": {"skipped": True}},
+            ],
+            arm_a="baseline",
+            arm_b="plugin",
+        )
+        _assert(comp["summary"]["det_pass"]["b_wins"] == 1, "compare det_pass win count wrong")
+        _assert(comp["summary"]["cost_usd"]["b_wins"] == 1, "compare cost_usd win count wrong")
+
+    print(f"Eval selftest PASSED ({len(CASES)} cases seeded, all deterministic checks + rescore + compare verified).")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Run feature-devflow automated evaluations.")
+    ap.add_argument("--selftest", action="store_true", help="Verify scorers, seeders, rescore, and compare (0 API calls).")
+    ap.add_argument("--rescore", type=Path, help="Re-run deterministic scorers on an existing run directory (0 API calls).")
+    ap.add_argument("--rejudge", action="store_true", help="With --rescore: also re-run LLM rubric judge.")
+    ap.add_argument("--list", action="store_true", help="List available eval cases and exit.")
+    ap.add_argument("--suite", default="quick", choices=("quick", "guardrail", "offline", "online", "all"))
+    ap.add_argument("--cases", help="Comma-separated case IDs (overrides --suite).")
+    ap.add_argument("--tag", action="append", help="Filter cases by tag (repeatable).")
+    ap.add_argument("--arms", default="plugin", help="Comma-separated arms, e.g. 'plugin' or 'baseline,plugin'.")
+    ap.add_argument("--plugin-dir", type=Path, default=DEFAULT_PLUGIN_DIR, help="Path for the default 'plugin' arm.")
+    ap.add_argument("--arm-dir", action="append", help="Bind custom arm name=/path/to/plugin (repeatable).")
+    ap.add_argument("--host", default="claude", choices=("claude", "codex", "agy"))
+    ap.add_argument("--model", default="sonnet", help="Agent model name or alias (default: sonnet).")
+    ap.add_argument("--judge-model", default="haiku", help="Judge model name or alias (default: haiku).")
+    ap.add_argument("--no-judge", action="store_true", help="Skip LLM rubric judge (deterministic checks only).")
+    ap.add_argument("--runs", type=int, default=1, help="Runs per (case x arm) cell (default: 1).")
+    ap.add_argument("-j", "--concurrency", type=int, default=1, help="Parallel worker count (default: 1).")
+    ap.add_argument("--max-cost-usd", type=float, default=None, help="Stop launching new cells once spend reaches this USD cap.")
+    ap.add_argument("--cell-budget-usd", type=float, default=None, help="Optional per-cell --max-budget-usd cap.")
+    ap.add_argument("--threshold", type=float, default=None, help="Exit 1 if deterministic pass rate < threshold (0..1).")
+    args = ap.parse_args(argv)
+
+    if args.selftest:
+        return run_selftest()
+
+    if args.list:
+        for c in CASES:
+            q = "quick" if c.in_quick else "     "
+            print(f"  {c.id:26} [{c.suite:9}] {q}  {c.title}")
+        return 0
+
+    if args.rescore:
+        return rescore_run(args.rescore, rejudge=args.rejudge, judge_model=args.judge_model)
+
+    case_ids = [x.strip() for x in args.cases.split(",") if x.strip()] if args.cases else None
+    cases = select_cases(suite=args.suite, case_ids=case_ids, tags=args.tag)
+    if not cases:
+        print("No cases matched the selection.", file=sys.stderr)
+        return 1
+
+    custom_arms = parse_arm_dirs(args.arm_dir)
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    arm_plugins = {arm: resolve_arm_plugin(arm, args.plugin_dir.resolve(), custom_arms) for arm in arms}
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_root = RUNS_DIR / stamp
+    run_root.mkdir(parents=True, exist_ok=True)
+
+    jobs: List[Tuple[EvalCase, str, int]] = [
+        (case, arm, r_idx)
+        for case in cases
+        for arm in arms
+        for r_idx in range(1, args.runs + 1)
+    ]
+
+    print(
+        f"Running {len(jobs)} cell(s): {len(cases)} case(s) x {len(arms)} arm(s) x {args.runs} run(s) "
+        f"[host={args.host}, model={args.model}, judge={'off' if args.no_judge else args.judge_model}]"
+    )
+
+    spend_lock = threading.Lock()
+    total_spend = 0.0
+    budget_hit = False
+    results_map: Dict[int, Dict[str, Any]] = {}
+
+    def _worker(idx: int, job: Tuple[EvalCase, str, int]) -> Tuple[int, Optional[Dict[str, Any]]]:
+        nonlocal total_spend, budget_hit
+        with spend_lock:
+            if args.max_cost_usd is not None and total_spend >= args.max_cost_usd:
+                budget_hit = True
+                return idx, None
+        case, arm, r_idx = job
+        rec = run_single_cell(
+            case=case,
+            arm=arm,
+            run_idx=r_idx,
+            plugin_dir=arm_plugins[arm],
+            host_name=args.host,
+            model=args.model,
+            run_root=run_root,
+            no_judge=args.no_judge,
+            judge_model=args.judge_model,
+            cell_budget_usd=args.cell_budget_usd,
+        )
+        with spend_lock:
+            total_spend += float(rec.get("cost_usd") or 0.0) + float(rec.get("judge_cost_usd") or 0.0)
+        return idx, rec
+
+    workers = max(1, min(args.concurrency, len(jobs)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_worker, idx, job) for idx, job in enumerate(jobs)]
+        for fut in concurrent.futures.as_completed(futures):
+            idx, rec = fut.result()
+            if rec is not None:
+                results_map[idx] = rec
+                status = "PASS" if rec["deterministic"]["passed"] else "FAIL"
+                print(
+                    f"  done [{len(results_map)}/{len(jobs)}] {rec['cell_id']} -> "
+                    f"det={status}, cost=${rec['cost_usd']:.4f}, time={rec['duration_ms'] / 1000.0:.1f}s",
+                    flush=True,
+                )
+
+    ordered_results = [results_map[i] for i in sorted(results_map)]
+    summary_payload = {
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "host": args.host,
+        "model": args.model,
+        "judge_model": None if args.no_judge else args.judge_model,
+        "suite": args.suite,
+        "arms": {k: (str(v) if v else None) for k, v in arm_plugins.items()},
+        "budget_hit": budget_hit,
+        "results": ordered_results,
+    }
+    (run_root / "results.json").write_text(
+        json.dumps(summary_payload, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print_summary_table(ordered_results, run_dir=run_root)
+
+    if budget_hit:
+        print(f"Stopped early: reached --max-cost-usd ${args.max_cost_usd:.4f}", file=sys.stderr)
+        return 2
+    if args.threshold is not None and ordered_results:
+        rate = sum(1 for r in ordered_results if r["deterministic"]["passed"]) / len(ordered_results)
+        if rate < args.threshold:
+            print(f"Deterministic pass rate {rate:.2f} < threshold {args.threshold:.2f}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

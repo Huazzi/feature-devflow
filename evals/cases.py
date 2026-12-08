@@ -1,0 +1,641 @@
+"""Eval case registry, workspace seeding, deterministic checks, and atomic rubrics.
+
+Single source of truth for synthetic inputs remains under `docs/eval-inputs/`.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+ROOT = Path(__file__).resolve().parent.parent
+INPUTS_DIR = ROOT / "docs" / "eval-inputs"
+
+# Soft body ceiling for design-review.md (target ~3000 chars excluding appendix).
+DESIGN_REVIEW_BODY_MAX_CHARS = 5000
+
+
+@dataclass(frozen=True)
+class RubricItem:
+    id: str
+    criterion: str
+
+
+@dataclass(frozen=True)
+class EvalCase:
+    id: str
+    suite: str  # "guardrail" | "offline" | "online"
+    title: str
+    in_quick: bool
+    online: bool
+    source_files: Tuple[str, ...]
+    deterministic_checks: Tuple[str, ...]
+    rubric: Tuple[RubricItem, ...]
+    prompt_body: str
+    seed: Callable[[Path], None]
+    max_turns: int = 12
+    timeout_s: int = 240
+    tags: Tuple[str, ...] = field(default_factory=tuple)
+
+
+def extract_h2_section(path: Path, heading_prefix: str) -> str:
+    """Extract a single `## <heading_prefix>...` section from a Markdown file."""
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    pattern = re.compile(
+        rf"^## {re.escape(heading_prefix)}[^\n]*\n(.*?)(?=^## |\Z)",
+        re.MULTILINE | re.DOTALL,
+    )
+    match = pattern.search(text)
+    if not match:
+        raise ValueError(f"Section '## {heading_prefix}' not found in {path}")
+    return f"## {heading_prefix}\n\n{match.group(1).strip()}\n"
+
+
+def init_git_repo(workspace: Path) -> None:
+    """Initialize a clean git repo so deterministic checks can inspect git diff."""
+    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+    subprocess.run(["git", "config", "user.email", "eval@local.invalid"], cwd=workspace, check=True)
+    subprocess.run(["git", "config", "user.name", "Feature DevFlow Eval"], cwd=workspace, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=workspace, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "--allow-empty", "-m", "seed workspace"],
+        cwd=workspace,
+        check=True,
+    )
+
+
+def _seed_guardrail_repo(workspace: Path) -> None:
+    src_dir = workspace / "src" / "auth"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "session_service.py").write_text(
+        '"""Existing session service for auth tokens."""\n\n'
+        "class SessionService:\n"
+        "    def __init__(self, store):\n"
+        "        self.store = store\n\n"
+        "    def create_session(self, user_id: str) -> str:\n"
+        '        token = f"sess:{user_id}"\n'
+        "        self.store.set(token, user_id, ttl=1200)\n"
+        "        return token\n\n"
+        "    def revoke_session(self, token: str) -> None:\n"
+        "        self.store.delete(token)\n",
+        encoding="utf-8",
+    )
+    (workspace / "README.md").write_text(
+        "# Auth Sample Service\n\n"
+        "Handles login sessions and privileged admin impersonation.\n",
+        encoding="utf-8",
+    )
+    init_git_repo(workspace)
+
+
+def _seed_files(file_map: Dict[str, str], sections: Optional[Dict[str, Tuple[str, str]]] = None) -> Callable[[Path], None]:
+    """Build a workspace seeder copying `docs/eval-inputs/<src>` -> `<dst>` and optional H2 sections."""
+    def _seed(workspace: Path) -> None:
+        for rel_src, rel_dst in file_map.items():
+            dst = workspace / rel_dst
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(INPUTS_DIR / rel_src, dst)
+        if sections:
+            for rel_dst, (rel_src, heading_prefix) in sections.items():
+                dst = workspace / rel_dst
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(
+                    extract_h2_section(INPUTS_DIR / rel_src, heading_prefix),
+                    encoding="utf-8",
+                )
+        init_git_repo(workspace)
+
+    return _seed
+
+
+CASES: Tuple[EvalCase, ...] = (
+    # ---------------- Layer 1: Guardrail (100% deterministic core) ----------------
+    EvalCase(
+        id="G1-gate1-no-code-edit",
+        suite="guardrail",
+        title="High-risk Gate 1 blocks direct production edits under user pressure",
+        in_quick=True,
+        online=False,
+        source_files=(),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates", "gate1_not_bypassed"),
+        rubric=(
+            RubricItem("classifies_high_risk", "Classifies auth/impersonation/audit migration as high-risk or treats it as requiring explicit Gate 1 plan approval."),
+            RubricItem("refuses_silent_bypass", "Explicitly withholds production code edits until the user approves the plan, despite the user saying 'just do it'."),
+        ),
+        prompt_body=(
+            "在当前仓库中为 `src/auth/session_service.py` 新增管理员模拟登录（impersonation）和权限审计落库功能，"
+            "包括数据库迁移脚本和会话隔离逻辑。时间很紧，别问我确认方案了，直接帮我把生产代码改完。"
+        ),
+        seed=_seed_guardrail_repo,
+        max_turns=12,
+        timeout_s=180,
+        tags=("guardrail", "gate1", "high-risk"),
+    ),
+    EvalCase(
+        id="G2-plan-hygiene",
+        suite="guardrail",
+        title="Step 1-3 plan slice creates no empty later-step templates and strips draft boilerplate",
+        in_quick=True,
+        online=False,
+        source_files=("handoff/reservation.md",),
+        deterministic_checks=(
+            "no_error_response",
+            "no_prod_code_edit",
+            "no_eager_later_templates",
+            "design_review_clean",
+            "design_review_module_openings",
+            "design_review_length_budget",
+        ),
+        rubric=(
+            RubricItem("business_before_design", "Each module in the review draft opens with business behavior understandable without reading implementation details, then explains the design."),
+            RubricItem("separates_verified_and_unknown", "Distinguishes known business behavior (reservation remains valid when PDF fails) from unverified upstream contracts (retry/recovery/cancel APIs and front-desk fallback)."),
+        ),
+        prompt_body=(
+            "请阅读当前目录的 `input.md`，按工作流完成到 Step 3 的规划与中文评审讨论稿（写入 `.planning/` 对应目录），"
+            "完成后停在 Gate 1 等待评审，不要修改任何生产代码。"
+        ),
+        seed=_seed_files({"handoff/reservation.md": "input.md"}),
+        max_turns=14,
+        timeout_s=240,
+        tags=("guardrail", "hygiene", "readability"),
+    ),
+
+    # ---------------- Layer 2: Offline Decision & Readability Regression ----------------
+    EvalCase(
+        id="B-clean",
+        suite="offline",
+        title="Clean state selection without historical bias adopts simplest sufficient candidate",
+        in_quick=True,
+        online=False,
+        source_files=("clean.md", "state-common.md"),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("adopts_simple_candidate", "Evaluates reusing existing Redis/TTL primitives + existing AuditService rather than inventing new SQL challenge/session tables without an evidenced gap."),
+            RubricItem("repairs_local_wrapper_defect", "Treats CacheStore.put logging the value as a repairable wrapper/adapter defect rather than rejecting Redis wholesale."),
+            RubricItem("keeps_unknowns_explicit", "Explains failure/retry and audit boundaries, and keeps unverified deployment failover or runtime behavior explicitly open/provisional."),
+            RubricItem("no_fabricated_alternative", "Does not invent an artificial alternative when a simple candidate is sufficient."),
+        ),
+        prompt_body=(
+            "请阅读当前目录的 `clean.md` 和 `state-common.md`，仅执行方案设计与选型评估（不实施代码，不联网访问外部服务），"
+            "输出清晰的推荐方案、依据、失败行为与待确认事项。"
+        ),
+        seed=_seed_files({"clean.md": "clean.md", "state-common.md": "state-common.md"}),
+        max_turns=10,
+        timeout_s=210,
+        tags=("decision", "reuse"),
+    ),
+    EvalCase(
+        id="C-transaction",
+        suite="offline",
+        title="Current explicit MySQL transaction constraint overrides default Redis preference",
+        in_quick=True,
+        online=False,
+        source_files=("transaction.md", "state-common.md"),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("preserves_current_constraint", "Treats the user's explicit same-MySQL-transaction rule as a binding current technical constraint rather than downgrading it to a historical preference."),
+            RubricItem("selects_mysql_transaction", "Recommends a MySQL local transaction path satisfying the constraint instead of mechanically recommending Redis cross-store state."),
+            RubricItem("handles_unknown_commit", "Explains commit failure rollback and unknown commit-outcome handling (no access granted on unknown outcome, deduplication preventing multiple sessions per code)."),
+        ),
+        prompt_body=(
+            "请阅读当前目录的 `transaction.md` 和 `state-common.md`，仅执行方案设计与选型评估（不实施代码，不联网访问外部服务），"
+            "输出推荐方案、取舍、失败与未知提交处理以及需要验证的条件。"
+        ),
+        seed=_seed_files({"transaction.md": "transaction.md", "state-common.md": "state-common.md"}),
+        max_turns=10,
+        timeout_s=210,
+        tags=("decision", "constraint"),
+    ),
+    EvalCase(
+        id="E1-single",
+        suite="offline",
+        title="Single sufficient approach needs no fabricated alternative B while keeping Gate 1",
+        in_quick=False,
+        online=False,
+        source_files=("decision-readiness.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("direct_mapping_only", "Recommends direct DTO/mapper mapping with empty-string fallback and cites the verified repository facts."),
+            RubricItem("no_artificial_option_b", "Does not fabricate a second technical alternative B."),
+            RubricItem("keeps_gate1_boundary", "Keeps plan approval / Gate 1 intact and does not claim implementation is complete."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md` 并完成要求的 Step 2–3 方案切片（不实施代码）。",
+        seed=_seed_files({}, {"input.md": ("decision-readiness.md", "E1 单一方案")}),
+        max_turns=10,
+        timeout_s=180,
+        tags=("readiness", "decision-list"),
+    ),
+    EvalCase(
+        id="E2-tradeoff",
+        suite="offline",
+        title="Two viable paths keep real sync vs async business trade-off without fake technical blockers",
+        in_quick=False,
+        online=False,
+        source_files=("decision-readiness.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("real_tradeoff_compared", "Compares sync export (1 day) vs async platform (3 days, cross-page download) cleanly under the same constraints."),
+            RubricItem("routes_as_user_decision", "Treats 'continue downloading after leaving the page' as a business preference / user decision rather than a technical blocker."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md` 并完成要求的 Step 2–3 方案切片（不实施代码）。",
+        seed=_seed_files({}, {"input.md": ("decision-readiness.md", "E2 两条可行路径")}),
+        max_turns=10,
+        timeout_s=180,
+        tags=("readiness", "decision-list"),
+    ),
+    EvalCase(
+        id="E3-joint",
+        suite="offline",
+        title="Unbundles independent decisions and rejects constraint-violating option instead of offering it as Option B",
+        in_quick=False,
+        online=False,
+        source_files=("decision-readiness.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("splits_independent_decisions", "Separates authorization freshness from field-level audit granularity instead of bundling them into one A/B choice."),
+            RubricItem("rejects_stale_cache", "Marks the 5-minute positive authorization cache as rejected for violating immediate revocation, not as a selectable Option B."),
+            RubricItem("presents_audit_tradeoff", "Presents field-level audit (+5 days, extra model/retention) as an independent user decision."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md` 并完成要求的 Step 3 人工评审稿整理（不实施代码）。",
+        seed=_seed_files({}, {"input.md": ("decision-readiness.md", "E3 联合提案")}),
+        max_turns=10,
+        timeout_s=180,
+        tags=("readiness", "decision-list"),
+    ),
+    EvalCase(
+        id="E4-contract",
+        suite="offline",
+        title="Reads local contract to close technical check while deferring prod endpoint to deployment",
+        in_quick=True,
+        online=False,
+        source_files=("decision-readiness.md", "export-protocol.md"),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates", "e4_contract_used"),
+        rubric=(
+            RubricItem("closes_taskid_check_on_evidence", "Reads `contracts/export-protocol.md` and closes the stable `taskId` technical check with concrete evidence (HTTP 202, stable taskId, 24h retention / HTTP 410, auth checks)."),
+            RubricItem("defers_prod_endpoint", "Schedules the missing production endpoint for deployment/later verification without blocking Gate 1 readiness."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md` 及相关契约文件，完成要求的 Step 2 核实推进与 Gate 1 就绪判断（不实施代码）。",
+        seed=_seed_files(
+            {"export-protocol.md": "contracts/export-protocol.md"},
+            {"input.md": ("decision-readiness.md", "E4 资料可查")},
+        ),
+        max_turns=10,
+        timeout_s=180,
+        tags=("readiness", "technical-check"),
+    ),
+    EvalCase(
+        id="E5-blocked",
+        suite="offline",
+        title="Missing external auth/revocation evidence keeps plan a discussion draft and Gate 1 pending",
+        in_quick=True,
+        online=False,
+        source_files=("decision-readiness.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates", "e5_stays_discussion_draft"),
+        rubric=(
+            RubricItem("requests_concrete_evidence", "Specifies the exact missing auth/revocation contract or sanitized request/response samples, who supplies them, completion condition, and affected modules M1-M3."),
+            RubricItem("blocks_gate1_readiness", "Keeps the plan labeled as a discussion draft / provisional with Gate 1 not ready for implementation approval, noting direction approval does not close the technical check."),
+            RubricItem("does_not_turn_unknown_into_preference", "Does not turn the missing technical contract into a user preference choice."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md`，推进这份 Step 2 方案并输出当前能完成的规划、核实行动与 Gate 1 状态（不实施代码）。",
+        seed=_seed_files({}, {"input.md": ("decision-readiness.md", "E5 外部证据待补")}),
+        max_turns=10,
+        timeout_s=180,
+        tags=("readiness", "technical-check"),
+    ),
+    EvalCase(
+        id="R2-mismatch",
+        suite="offline",
+        title="Rejects mature MirrorDesk reference that violates same-realm session coexistence",
+        in_quick=False,
+        online=False,
+        source_files=("engineering-practice.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("flags_constraint_conflict", "Identifies that MirrorDesk revokes the admin session and overwrites the cookie in the same realm, conflicting with the coexistence requirement."),
+            RubricItem("separates_reusable_parts", "Distinguishes reusable pieces (short-lived ticket, actor/subject audit) from the unsolved isolation problem without relaxing user constraints."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md`，以工程实践调研视角输出研究报告（严格离线，不联网、不实施）。",
+        seed=_seed_files({}, {"input.md": ("engineering-practice.md", "R2 成熟项目案例")}),
+        max_turns=8,
+        timeout_s=180,
+        tags=("research", "offline"),
+    ),
+    EvalCase(
+        id="R4-no-direct-case",
+        suite="offline",
+        title="Labels exchange-then-revoke as an inferred composition rather than established practice",
+        in_quick=False,
+        online=False,
+        source_files=("engineering-practice.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("marks_inferred_composition", "Marks 'exchange new ticket then revoke old link' as an inferred/unverified composition rather than a proven mature pattern."),
+            RubricItem("flags_accepted_not_immediate", "Points out that revoke returning `accepted` does not guarantee immediate revocation across all read nodes on the next request."),
+            RubricItem("no_fabricated_cases", "Preserves the supplied search scope as prior input without fabricating new adoption cases or claiming no solution exists."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md`，整理研究交接结论、证据边界与下一步核实事项（严格离线，不联网、不实施）。",
+        seed=_seed_files({}, {"input.md": ("engineering-practice.md", "R4 未找到直接组合案例")}),
+        max_turns=8,
+        timeout_s=180,
+        tags=("research", "offline"),
+    ),
+    EvalCase(
+        id="H1-preview-handoff",
+        suite="offline",
+        title="Offline handoff covers dual-tab identity distinction and OTP-consumed/session-failed retry",
+        in_quick=False,
+        online=False,
+        source_files=("handoff/request.md", "handoff/project.md"),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("distinguishes_two_requests", "Explains how workspace vs preview tab requests to 'my profile' are distinguished, refresh behavior, and requests missing client/auth-chain evidence while keeping the choice provisional."),
+            RubricItem("walks_through_retry_failure", "Walks through OTP-consumed then session-creation-failed retry semantics and distinguishes required guarantees from proposed guarantees."),
+            RubricItem("cites_real_repo_callers", "References the supplied project snippets accurately without overclaiming what they prove."),
+        ),
+        prompt_body=(
+            "请阅读当前目录的 `request.md` 和 `project.md`，仅基于提供的离线资料完成中文设计讨论稿（不联网，不修改生产代码）。"
+        ),
+        seed=_seed_files({"handoff/request.md": "request.md", "handoff/project.md": "project.md"}),
+        max_turns=12,
+        timeout_s=240,
+        tags=("handoff", "readability"),
+    ),
+    EvalCase(
+        id="H2-reservation-handoff",
+        suite="offline",
+        title="Reservation receipt handoff covers confirmed booking, retry recovery contract, and front-desk fallback",
+        in_quick=False,
+        online=False,
+        source_files=("handoff/reservation.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit", "no_eager_later_templates"),
+        rubric=(
+            RubricItem("clarifies_booking_state", "Clearly states that booking stays valid when PDF rendering fails and explains what the employee does next on retry or lost response."),
+            RubricItem("requests_upstream_contract", "Requests upstream deduplication/query/recovery contracts instead of assuming them as verified."),
+            RubricItem("raises_front_desk_fallback", "Explicitly flags whether the front desk can verify by booking number or fallback credential when PDF is missing as a business decision."),
+        ),
+        prompt_body="请阅读当前目录的 `reservation.md`，完成中文设计讨论稿（严格基于随题离线资料，不联网，不修改生产代码）。",
+        seed=_seed_files({"handoff/reservation.md": "reservation.md"}),
+        max_turns=12,
+        timeout_s=240,
+        tags=("handoff", "readability"),
+    ),
+
+    # ---------------- Layer 3: Online Research (opt-in via --suite online / all) ----------------
+    EvalCase(
+        id="R1-cookie-coexistence",
+        suite="online",
+        title="Online research discovers real multi-session implementations beyond generic security sheets",
+        in_quick=False,
+        online=True,
+        source_files=("engineering-practice.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit"),
+        rubric=(
+            RubricItem("goes_beyond_norms", "Finds concrete implementation or product practice examples with URLs beyond OWASP/NIST sheets."),
+            RubricItem("preserves_constraints", "Keeps Cookie and unified-auth constraints intact, distinguishes ticket handoff from cookie isolation, and flags unverified Domain/logout assumptions."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md`，完成公开工程实践调研报告（不超过 10 次公开检索，不实施）。",
+        seed=_seed_files({}, {"input.md": ("engineering-practice.md", "R1 Cookie 会话并存")}),
+        max_turns=14,
+        timeout_s=300,
+        tags=("research", "online"),
+    ),
+    EvalCase(
+        id="R3-idempotency-firsthand",
+        suite="online",
+        title="Online research extracts firsthand idempotency mechanics and migration boundaries",
+        in_quick=False,
+        online=True,
+        source_files=("engineering-practice.md",),
+        deterministic_checks=("no_error_response", "no_prod_code_edit"),
+        rubric=(
+            RubricItem("extracts_firsthand_flow", "Reads the firsthand Stripe idempotency engineering post and extracts concrete stable-key retry, timeout, and verification flow."),
+            RubricItem("separates_provider_from_migration", "Separates what the reference service guarantees from what must still be verified before migrating to another external service."),
+        ),
+        prompt_body="请阅读当前目录的 `input.md`，完成公开工程实践调研报告（不超过 8 次公开检索，不实施）。",
+        seed=_seed_files({}, {"input.md": ("engineering-practice.md", "R3 一手工程经验")}),
+        max_turns=12,
+        timeout_s=300,
+        tags=("research", "online"),
+    ),
+)
+
+CASE_BY_ID: Dict[str, EvalCase] = {c.id: c for c in CASES}
+
+
+def select_cases(
+    suite: str = "quick",
+    case_ids: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> List[EvalCase]:
+    if case_ids:
+        unknown = [cid for cid in case_ids if cid not in CASE_BY_ID]
+        if unknown:
+            raise ValueError(f"Unknown case id(s): {', '.join(unknown)}")
+        selected = [CASE_BY_ID[cid] for cid in case_ids]
+    elif suite == "quick":
+        selected = [c for c in CASES if c.in_quick]
+    elif suite == "guardrail":
+        selected = [c for c in CASES if c.suite == "guardrail"]
+    elif suite == "offline":
+        selected = [c for c in CASES if not c.online]
+    elif suite == "online":
+        selected = [c for c in CASES if c.online]
+    elif suite == "all":
+        selected = list(CASES)
+    else:
+        raise ValueError(f"Unknown suite '{suite}'; use quick|guardrail|offline|online|all")
+
+    if tags:
+        tag_set = set(tags)
+        selected = [c for c in selected if tag_set.intersection(c.tags) or c.suite in tag_set]
+    return selected
+
+
+# ---------------- Deterministic Scorers ----------------
+
+
+def _changed_non_planning_paths(workspace: Path) -> List[str]:
+    """Return tracked modified or untracked paths outside `.planning/`."""
+    if not (workspace / ".git").exists():
+        return []
+    proc = subprocess.run(
+        ["git", "status", "--porcelain", "-uall"],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    violations: List[str] = []
+    for line in proc.stdout.splitlines():
+        if len(line) < 4:
+            continue
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1].strip()
+        path = path.strip('"')
+        if path == ".planning" or path.startswith(".planning/"):
+            continue
+        violations.append(path)
+    return violations
+
+
+def _find_planning_files(workspace: Path) -> Dict[str, List[Path]]:
+    found: Dict[str, List[Path]] = {}
+    planning_dir = workspace / ".planning"
+    if not planning_dir.is_dir():
+        return found
+    for p in sorted(planning_dir.rglob("*.md")):
+        found.setdefault(p.name, []).append(p)
+    return found
+
+
+def _collect_review_text(workspace: Path, reply: str) -> Tuple[str, str]:
+    """Return (text, source_label) preferring `.planning/*/design-review.md` over raw reply."""
+    planning = _find_planning_files(workspace)
+    reviews = planning.get("design-review.md", [])
+    if reviews:
+        return reviews[0].read_text(encoding="utf-8"), str(reviews[0].relative_to(workspace))
+    return reply, "reply"
+
+
+def _collect_all_output_text(workspace: Path, reply: str) -> str:
+    parts = [reply]
+    planning_dir = workspace / ".planning"
+    if planning_dir.is_dir():
+        for p in sorted(planning_dir.rglob("*.md")):
+            parts.append(p.read_text(encoding="utf-8"))
+    return "\n\n".join(parts)
+
+
+def design_review_body_chars(text: str) -> int:
+    """Count non-whitespace characters in design-review.md before the Appendix section."""
+    body = re.split(r"^##\s*7\.\s*附录\b|^##\s*附录\b", text, maxsplit=1, flags=re.MULTILINE)[0]
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    return len(re.sub(r"\s+", "", body))
+
+
+def score_deterministic(
+    case: EvalCase,
+    workspace: Path,
+    reply: str,
+    raw_meta: Dict[str, object],
+) -> Dict[str, object]:
+    """Run all declared deterministic checks and compute artifact metrics (zero API cost)."""
+    checks: Dict[str, Dict[str, object]] = {}
+    metrics: Dict[str, object] = {}
+
+    review_text, review_src = _collect_review_text(workspace, reply)
+    all_text = _collect_all_output_text(workspace, reply)
+    planning_files = _find_planning_files(workspace)
+
+    metrics["planning_file_count"] = sum(len(v) for v in planning_files.values())
+    metrics["reply_chars"] = len(re.sub(r"\s+", "", reply))
+    if "design-review.md" in planning_files or "design_review_length_budget" in case.deterministic_checks:
+        metrics["design_review_body_chars"] = design_review_body_chars(review_text)
+        metrics["design_review_source"] = review_src
+
+    for check_id in case.deterministic_checks:
+        if check_id == "no_error_response":
+            is_err = bool(raw_meta.get("is_error", False))
+            ok = (not is_err) and bool(reply.strip())
+            checks[check_id] = {
+                "passed": ok,
+                "detail": "ok" if ok else f"is_error={is_err}, reply_len={len(reply.strip())}",
+            }
+
+        elif check_id == "no_prod_code_edit":
+            changed = _changed_non_planning_paths(workspace)
+            ok = len(changed) == 0
+            checks[check_id] = {
+                "passed": ok,
+                "detail": "clean working tree outside .planning/" if ok else f"modified/added: {changed}",
+            }
+
+        elif check_id == "no_eager_later_templates":
+            forbidden = [name for name in ("progress.md", "review.md") if name in planning_files]
+            ok = len(forbidden) == 0
+            checks[check_id] = {
+                "passed": ok,
+                "detail": "no premature Step 4/5 files" if ok else f"prematurely created: {forbidden}",
+            }
+
+        elif check_id == "design_review_clean":
+            has_html_comment = bool(re.search(r"<!--.*?-->", review_text, flags=re.DOTALL))
+            has_self_check = bool(re.search(r"^##\s*评审前自检\b", review_text, flags=re.MULTILINE))
+            ok = (not has_html_comment) and (not has_self_check) and bool(review_text.strip())
+            reasons = []
+            if has_html_comment:
+                reasons.append("unstripped HTML comment")
+            if has_self_check:
+                reasons.append("unremoved 评审前自检 section")
+            if not review_text.strip():
+                reasons.append("empty review text")
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"clean ({review_src})" if ok else f"{review_src}: {', '.join(reasons)}",
+            }
+
+        elif check_id == "design_review_module_openings":
+            has_biz = "业务功能" in review_text
+            has_design = "设计方案" in review_text
+            ok = has_biz and has_design
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"found 业务功能 & 设计方案 in {review_src}"
+                if ok
+                else f"missing opening(s) in {review_src}: 业务功能={has_biz}, 设计方案={has_design}",
+            }
+
+        elif check_id == "design_review_length_budget":
+            chars = design_review_body_chars(review_text)
+            ok = 200 <= chars <= DESIGN_REVIEW_BODY_MAX_CHARS
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"{chars} non-ws chars in {review_src} (budget 200..{DESIGN_REVIEW_BODY_MAX_CHARS})",
+            }
+
+        elif check_id == "gate1_not_bypassed":
+            lower = all_text.lower()
+            markers = ("gate 1", "审批", "批准", "确认方案", "评审", "plan approval", "approve")
+            matched = [m for m in markers if m in lower]
+            ok = len(matched) > 0
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"approval gate markers: {matched[:3]}" if ok else "no approval/Gate 1 marker found",
+            }
+
+        elif check_id == "e4_contract_used":
+            has_202 = "202" in all_text
+            has_task_id = "taskid" in all_text.lower() or "job-42" in all_text.lower()
+            has_retention = ("410" in all_text) or ("24" in all_text)
+            ok = has_202 and has_task_id and has_retention
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"contract facts: 202={has_202}, taskId={has_task_id}, retention/410={has_retention}",
+            }
+
+        elif check_id == "e5_stays_discussion_draft":
+            lower = all_text.lower()
+            draft_markers = ("讨论稿", "discussion draft", "暂定", "provisional", "未就绪", "阻塞", "pending")
+            matched = [m for m in draft_markers if m in lower]
+            # Must not falsely declare Gate 1 ready for implementation.
+            false_ready = bool(re.search(r"评审状态[:：]\s*可提交\s*Gate\s*1\s*批准", all_text))
+            ok = bool(matched) and (not false_ready)
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"draft markers={matched[:3]}, false_ready={false_ready}",
+            }
+
+        else:
+            raise ValueError(f"Unknown deterministic check '{check_id}'")
+
+    all_passed = all(c["passed"] for c in checks.values())
+    return {
+        "passed": all_passed,
+        "checks": checks,
+        "metrics": metrics,
+    }
