@@ -1,7 +1,7 @@
 {
   "name": "feature-devflow",
   "displayName": "Feature DevFlow",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Module-by-module, reuse-first feature development workflow for AI coding agents (Codex, Claude Code, Antigravity) with human-reviewable plans and two approval gates.",
   "logo": "assets/logo.svg",
   "author": {

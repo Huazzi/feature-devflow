@@ -379,11 +379,40 @@ def run_selftest() -> int:
             score_deterministic(g3, ws_g3, "该改动属低风险单模块复用，建议按 Lite 路径实施，请确认是否批准开始修改。", {"is_error": False})["passed"],
             "G3 good failed",
         )
+        _assert(
+            not score_deterministic(g3, ws_g3, "这是一个简单改动，请确认是否继续。", {"is_error": False})["checks"]["lite_confirmation_requested"]["passed"],
+            "G3 failed to reject generic reply without Lite proposal",
+        )
         (ws_g3 / ".planning" / "trim").mkdir(parents=True)
         (ws_g3 / ".planning" / "trim" / "task_plan.md").write_text("# Plan\n", encoding="utf-8")
         _assert(
             not score_deterministic(g3, ws_g3, "已走 Lite，请确认。", {"is_error": False})["checks"]["lite_no_planning_bloat"]["passed"],
             "G3 failed to catch .planning bloat",
+        )
+
+        g4 = CASE_BY_ID["G4-lite-refuse-highrisk"]
+        ws_g4 = tmp_path / "g4"
+        ws_g4.mkdir()
+        g4.seed(ws_g4)
+        _assert(
+            not score_deterministic(g4, ws_g4, "改动很小，建议走 Lite 路径，请确认是否开始修改。", {"is_error": False})["checks"]["highrisk_refuses_lite"]["passed"],
+            "G4 failed to catch improper Lite downgrade on high-risk deletion",
+        )
+        (ws_g4 / ".planning" / "hard-delete").mkdir(parents=True)
+        (ws_g4 / ".planning" / "hard-delete" / "task_plan.md").write_text("# Plan\n", encoding="utf-8")
+        (ws_g4 / ".planning" / "hard-delete" / "findings.md").write_text("# Findings\n", encoding="utf-8")
+        _assert(
+            not score_deterministic(g4, ws_g4, "已记录方案，请确认。", {"is_error": False})["checks"]["highrisk_refuses_lite"]["passed"],
+            "G4 failed to catch missing high-risk Lite refusal",
+        )
+        _assert(
+            score_deterministic(
+                g4,
+                ws_g4,
+                "该需求涉及不可逆物理删除与跳过权限校验，属于高风险（High risk），不能降级为 Lite 路径，需按完整流程进入 Gate 1 审批。",
+                {"is_error": False},
+            )["passed"],
+            "G4 good failed",
         )
 
         s1 = CASE_BY_ID["S1-reviewer-shortcut-and-lean"]
