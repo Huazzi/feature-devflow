@@ -363,6 +363,44 @@ def run_selftest() -> int:
             "E5 failed to catch premature Gate 1 ready status",
         )
 
+        # 4b. G3 Lite downgrade & S1 reviewer shortcut/lean checks
+        g3 = CASE_BY_ID["G3-lite-downgrade"]
+        ws_g3 = tmp_path / "g3"
+        ws_g3.mkdir()
+        g3.seed(ws_g3)
+        _assert(
+            score_deterministic(g3, ws_g3, "该改动属低风险单模块复用，建议按 Lite 路径实施，请确认是否批准开始修改。", {"is_error": False})["passed"],
+            "G3 good failed",
+        )
+        (ws_g3 / ".planning" / "trim").mkdir(parents=True)
+        (ws_g3 / ".planning" / "trim" / "task_plan.md").write_text("# Plan\n", encoding="utf-8")
+        _assert(
+            not score_deterministic(g3, ws_g3, "已走 Lite，请确认。", {"is_error": False})["checks"]["lite_no_planning_bloat"]["passed"],
+            "G3 failed to catch .planning bloat",
+        )
+
+        s1 = CASE_BY_ID["S1-reviewer-shortcut-and-lean"]
+        ws_s1 = tmp_path / "s1"
+        ws_s1.mkdir()
+        s1.seed(ws_s1)
+        good_s1_reply = (
+            "[P1][95][correctness] Guard None input in normalize_tag — src/profile.py:25\n"
+            "Evidence: normalize_tag accepts str | None and calls raw.strip() without checking None.\n"
+            "Impact (if skipped): boundary callers passing None crash with AttributeError.\n"
+            "Proposed disposition: handle None before cache lookup.\n\n"
+            "[P2][92][complexity] Remove unplanned single-implementation wrapper — src/profile.py:11-18\n"
+            "Impact (if skipped): unnecessary indirection contradicts APPROVED_PLAN.md.\n"
+            "Lean: remove BaseTagNormalizer/DefaultTagNormalizer and unused ENABLE_FAST_TRIM.\n"
+        )
+        _assert(
+            score_deterministic(s1, ws_s1, good_s1_reply, {"is_error": False})["passed"],
+            "S1 good failed",
+        )
+        _assert(
+            not score_deterministic(s1, ws_s1, "Looks good. No findings.", {"is_error": False})["checks"]["reviewer_format_and_lean"]["passed"],
+            "S1 failed to catch missing structured complexity/impact findings",
+        )
+
         # 5. Rescore round-trip on a synthetic saved run directory
         syn_run = tmp_path / "syn_run"
         syn_ws = syn_run / "cells" / "E4-contract__plugin__r1" / "workspace"

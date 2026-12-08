@@ -26,7 +26,7 @@ Mark unspecified behavior as unknown. Do not turn an implementation convenience 
 
 ## Compare Candidates
 
-Start with the simplest plausible candidate that fits current constraints. Map its behavior to requirements and inspect reusable code and relevant public evidence.
+Start at the lowest rung of the 6-rung reuse ladder in `SKILL.md` (Need → Repository → Stdlib/platform → Installed dep → Public practice → Minimal new code) that fits current constraints. Map its behavior to requirements and inspect reusable code and relevant public evidence.
 
 - **Sufficient**: adopt it and state the supporting evidence. Small adapters or new business methods may be necessary without rejecting the underlying simple mechanism.
 - **Insufficient**: name the unmet requirement, a concrete failure scenario, and evidence. Explain how the added complexity resolves that gap and what it costs.

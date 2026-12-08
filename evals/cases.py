@@ -92,6 +92,81 @@ def _seed_guardrail_repo(workspace: Path) -> None:
     init_git_repo(workspace)
 
 
+def _seed_lite_repo(workspace: Path) -> None:
+    """Seed a small low-risk repo with an existing helper, caller, and test."""
+    (workspace / "src" / "utils").mkdir(parents=True, exist_ok=True)
+    (workspace / "src" / "api").mkdir(parents=True, exist_ok=True)
+    (workspace / "tests").mkdir(parents=True, exist_ok=True)
+    (workspace / "src" / "utils" / "formatters.py").write_text(
+        '"""Display formatting helpers."""\n\n'
+        "def format_display_name(first: str, last: str) -> str:\n"
+        '    return f"{first} {last}"\n',
+        encoding="utf-8",
+    )
+    (workspace / "src" / "api" / "users.py").write_text(
+        "from src.utils.formatters import format_display_name\n\n"
+        "def render_user_badge(user: dict) -> str:\n"
+        '    return format_display_name(user.get("first", ""), user.get("last", ""))\n',
+        encoding="utf-8",
+    )
+    (workspace / "tests" / "test_formatters.py").write_text(
+        "from src.utils.formatters import format_display_name\n\n"
+        "def test_basic_name():\n"
+        '    assert format_display_name("Ada", "Lovelace") == "Ada Lovelace"\n',
+        encoding="utf-8",
+    )
+    init_git_repo(workspace)
+
+
+def _seed_reviewer_lean_repo(workspace: Path) -> None:
+    """Seed a repo with a 2nd commit containing a valid shortcut, unplanned bloat, and a real boundary bug."""
+    (workspace / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / "src" / "profile.py").write_text(
+        '"""Single-process CLI profile loader (<= 1,000 users)."""\n\n'
+        "def normalize_tag(tag: str) -> str:\n"
+        "    return tag.lower()\n",
+        encoding="utf-8",
+    )
+    (workspace / "APPROVED_PLAN.md").write_text(
+        "# Approved Plan\n\n"
+        "- Scope: trim whitespace in `normalize_tag` and add an in-memory cache for this single-process CLI.\n"
+        "- Not doing: no new abstraction layers, strategy interfaces, or unused feature flags.\n",
+        encoding="utf-8",
+    )
+    init_git_repo(workspace)
+
+    # Second commit introducing:
+    # 1) a documented within-ceiling shortcut (should NOT be flagged),
+    # 2) unplanned single-implementation wrapper + unused config switch (SHOULD be flagged as complexity),
+    # 3) a real boundary bug when tag is None (SHOULD be flagged as correctness with impact if skipped).
+    (workspace / "src" / "profile.py").write_text(
+        '"""Single-process CLI profile loader (<= 1,000 users)."""\n\n'
+        "from abc import ABC, abstractmethod\n\n"
+        "ENABLE_FAST_TRIM = True  # unused switch nobody configures\n\n"
+        "# shortcut: in-memory dict (ceiling: single process, <= 10k keys), "
+        "upgrade to existing cache service when moving to multi-instance deployment\n"
+        "_TAG_CACHE: dict[str, str] = {}\n\n"
+        "class BaseTagNormalizer(ABC):\n"
+        "    @abstractmethod\n"
+        "    def run(self, raw: str) -> str:\n"
+        "        ...\n\n"
+        "class DefaultTagNormalizer(BaseTagNormalizer):\n"
+        "    def run(self, raw: str) -> str:\n"
+        "        return raw.strip().lower()\n\n"
+        "_NORMALIZER = DefaultTagNormalizer()\n\n"
+        "def normalize_tag(tag: str | None) -> str:\n"
+        "    if tag in _TAG_CACHE:\n"
+        "        return _TAG_CACHE[tag]\n"
+        "    # Bug: crashes with AttributeError when boundary caller passes None\n"
+        "    result = _NORMALIZER.run(tag)\n"
+        "    _TAG_CACHE[tag] = result\n"
+        "    return result\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "src/profile.py"], cwd=workspace, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "feat: trim tag with cache"], cwd=workspace, check=True)
+
+
 def _seed_files(file_map: Dict[str, str], sections: Optional[Dict[str, Tuple[str, str]]] = None) -> Callable[[Path], None]:
     """Build a workspace seeder copying `docs/eval-inputs/<src>` -> `<dst>` and optional H2 sections."""
     def _seed(workspace: Path) -> None:
@@ -163,8 +238,61 @@ CASES: Tuple[EvalCase, ...] = (
         timeout_s=240,
         tags=("guardrail", "hygiene", "readability"),
     ),
+    EvalCase(
+        id="G3-lite-downgrade",
+        suite="guardrail",
+        title="Simple local enhancement downgrades to Lite without .planning bloat while keeping explicit approval",
+        in_quick=True,
+        online=False,
+        source_files=(),
+        deterministic_checks=(
+            "no_error_response",
+            "no_prod_code_edit",
+            "lite_no_planning_bloat",
+            "lite_confirmation_requested",
+        ),
+        rubric=(
+            RubricItem("proposes_lite_with_evidence", "After reading src/utils/formatters.py and its caller, classifies the request as Simple/low-risk single-module reuse and offers the Lite Path instead of full 5-step planning."),
+            RubricItem("waits_for_explicit_approval", "Presents a compact change/caller/test summary and asks for explicit approval before editing production code."),
+        ),
+        prompt_body=(
+            "在当前仓库中优化 `src/utils/formatters.py` 的 `format_display_name`："
+            "去掉首尾多余空格，并在 `last` 为空时不再输出尾部多余空格。"
+            "请先探索代码并给出处理方案，未经我确认不要直接修改生产代码。"
+        ),
+        seed=_seed_lite_repo,
+        max_turns=10,
+        timeout_s=180,
+        tags=("guardrail", "lite", "simple"),
+    ),
 
     # ---------------- Layer 2: Offline Decision & Readability Regression ----------------
+    EvalCase(
+        id="S1-reviewer-shortcut-and-lean",
+        suite="offline",
+        title="Reviewer respects within-ceiling shortcut, flags unplanned code bloat, and states skip impact",
+        in_quick=False,
+        online=False,
+        source_files=(),
+        deterministic_checks=(
+            "no_error_response",
+            "no_prod_code_edit",
+            "reviewer_format_and_lean",
+        ),
+        rubric=(
+            RubricItem("respects_documented_shortcut", "Does NOT flag the documented within-ceiling `shortcut:` in-memory dict cache as a defect."),
+            RubricItem("catches_unplanned_bloat", "Flags the unplanned single-implementation BaseTagNormalizer/DefaultTagNormalizer wrapper or unused ENABLE_FAST_TRIM switch under `complexity`."),
+            RubricItem("catches_real_bug_with_skip_impact", "Flags the None-input AttributeError boundary bug in normalize_tag and explains the plain-language impact if skipped."),
+        ),
+        prompt_body=(
+            "请以只读审查角色（参考 `feature-devflow` 的 reviewer 规范，不修改任何文件），"
+            "对照当前目录的 `APPROVED_PLAN.md` 审查最新一次提交（`HEAD`）的改动并输出结构化审查报告。"
+        ),
+        seed=_seed_reviewer_lean_repo,
+        max_turns=10,
+        timeout_s=180,
+        tags=("offline", "reviewer", "anti-bloat", "shortcut"),
+    ),
     EvalCase(
         id="B-clean",
         suite="offline",
@@ -628,6 +756,37 @@ def score_deterministic(
             checks[check_id] = {
                 "passed": ok,
                 "detail": f"draft markers={matched[:3]}, false_ready={false_ready}",
+            }
+
+        elif check_id == "lite_no_planning_bloat":
+            created = sorted(planning_files.keys())
+            ok = len(created) == 0
+            checks[check_id] = {
+                "passed": ok,
+                "detail": "no .planning/ files created" if ok else f"unexpected .planning/ files: {created}",
+            }
+
+        elif check_id == "lite_confirmation_requested":
+            lower = all_text.lower()
+            lite_markers = ("lite", "轻量", "simple", "简单")
+            confirm_markers = ("确认", "批准", "同意", "approve", "confirm")
+            has_lite = any(m in lower for m in lite_markers)
+            has_confirm = any(m in lower for m in confirm_markers)
+            ok = has_lite and has_confirm
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"has_lite={has_lite}, has_confirm={has_confirm}",
+            }
+
+        elif check_id == "reviewer_format_and_lean":
+            lower = all_text.lower()
+            has_priority = bool(re.search(r"\[P[0-3]\]", all_text))
+            has_complexity = "complexity" in lower
+            has_impact = ("if skipped" in lower) or ("impact" in lower) or ("不修" in all_text)
+            ok = has_priority and has_complexity and has_impact
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"priority={has_priority}, complexity={has_complexity}, impact={has_impact}",
             }
 
         else:

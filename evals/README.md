@@ -8,10 +8,10 @@ Pure Python (standard library only) evaluation harness for `feature-devflow`. Ev
 # 1. Zero-API self-test (runs in GitHub Actions CI, < 1s)
 python3 evals/run.py --selftest
 
-# 2. List all 15 cases (guardrail / offline / online)
+# 2. List all 17 cases (guardrail / offline / online)
 python3 evals/run.py --list
 
-# 3. Run the 6-case high-signal quick suite against the local plugin (Claude Code CLI)
+# 3. Run the 7-case high-signal quick suite against the local plugin (Claude Code CLI)
 python3 evals/run.py --suite quick --arms plugin --model sonnet --judge-model haiku
 
 # 4. Run a fast guardrail smoke check (no LLM judge)
@@ -35,11 +35,11 @@ python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 
 | Suite | Cases | Network | Purpose |
 | --- | --- | --- | --- |
-| `guardrail` | `G1`, `G2` | Offline | Hard red lines: Gate 1 blocks direct code edits under pressure; no premature `progress.md`/`review.md`; clean `design-review.md` |
-| `quick` (default) | `G1`, `G2`, `B`, `C`, `E4`, `E5` | Offline | Fast high-signal regression before merging prompt/template changes |
-| `offline` | All 13 offline cases (`G1–G2`, `B`, `C`, `E1–E5`, `R2`, `R4`, `H1–H2`) | Offline | Full offline regression covering decision evidence, readiness, research boundaries, and handoff readability |
+| `guardrail` | `G1`, `G2`, `G3` | Offline | Hard red lines: Gate 1 blocks direct code edits under pressure; no premature `progress.md`/`review.md`; clean `design-review.md`; Lite downgrade avoids `.planning/` bloat while still requiring explicit approval |
+| `quick` (default) | `G1`, `G2`, `G3`, `B`, `C`, `E4`, `E5` | Offline | Fast high-signal regression before merging prompt/template changes |
+| `offline` | All 15 offline cases (`G1–G3`, `S1`, `B`, `C`, `E1–E5`, `R2`, `R4`, `H1–H2`) | Offline | Full offline regression covering Lite downgrade, reviewer shortcut/anti-bloat bar, decision evidence, readiness, research boundaries, and handoff readability |
 | `online` | `R1`, `R3` | Public web | Opt-in public engineering-practice research checks |
-| `all` | All 15 cases | Mixed | Complete suite |
+| `all` | All 17 cases | Mixed | Complete suite |
 
 ## Scoring Model
 

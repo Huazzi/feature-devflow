@@ -18,7 +18,9 @@ Lens count follows uncertainty, never a fixed quota. Short-circuit redundant dis
 
 | Situation | Agents |
 | --- | --- |
-| Step 1, whole requirement | Medium: 2 explorers. High risk: 3 explorers. |
+| Step 1, initial probe (when scope might be Simple) | 1 explorer first to verify class and callers; expand to 2–3 explorers if Medium or High risk. |
+| Step 1, whole requirement (Medium / High risk) | Medium: 2 explorers. High risk: 3 explorers. |
+| Lite Path, post-implementation review | 1 reviewer (combined correctness, conventions, and lean complexity lens). |
 | Step 2, module that only reuses or lightly extends existing code | 0–1 explorer (skip if Step 1 already verified the callers and reusable code), 0 architects. |
 | Step 2, module with a real design choice | 0–1 explorer (skip if Step 1 already verified local code and primitives), plus 1 researcher for a general technical problem, plus 2 architects; add the risk architect only when the module itself is `high-risk`. |
 | Step 5, review | Medium: 2 reviewers. High risk: 3 reviewers. |
@@ -57,9 +59,9 @@ When recommending that several changes commit together, interrupt the flow betwe
 
 Check available code or sources for any missing link. If it still depends on outside evidence, record the specific sample or check needed and what result would change the choice, and keep the choice provisional in both plan files. Preserve the walkthrough briefly in `findings.md` and carry its decisive step, user-visible consequence, and status into `design-review.md`.
 
-## Step 5: Reviewer Lenses
+## Step 5 (and Lite Path): Reviewer Lenses
 
-Correctness and regression; architecture, conventions, and unneeded complexity; tests, security, and migration (the third lens joins for high-risk work; medium work covers it inside the first two).
+Correctness and regression; architecture, conventions, and unneeded complexity; tests, security, and migration (the third lens joins for high-risk work; medium work covers it inside the first two; Lite Path uses 1 reviewer combining all lenses).
 
 Reviewer envelope:
 
