@@ -102,6 +102,7 @@ class HostAdapter:
         model: str,
         timeout_s: int,
         online: bool,
+        slice_only: bool = False,
         cell_budget_usd: Optional[float] = None,
     ) -> CellRunResult:
         raise NotImplementedError
@@ -118,6 +119,7 @@ class ClaudeAdapter(HostAdapter):
         model: str,
         timeout_s: int,
         online: bool,
+        slice_only: bool = False,
         cell_budget_usd: Optional[float] = None,
     ) -> CellRunResult:
         cmd: List[str] = [
@@ -135,8 +137,14 @@ class ClaudeAdapter(HostAdapter):
         ]
         if plugin_dir is not None:
             cmd.extend(["--plugin-dir", str(plugin_dir)])
+        disallowed: List[str] = []
         if not online:
-            cmd.extend(["--disallowedTools", "WebSearch", "WebFetch"])
+            disallowed.extend(["WebSearch", "WebFetch"])
+        if slice_only:
+            disallowed.append("Agent")
+        if disallowed:
+            cmd.append("--disallowedTools")
+            cmd.extend(disallowed)
         if cell_budget_usd is not None and cell_budget_usd > 0:
             cmd.extend(["--max-budget-usd", f"{cell_budget_usd:.4f}"])
         cmd.extend(["--", prompt])

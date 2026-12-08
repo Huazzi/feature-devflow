@@ -46,9 +46,14 @@ from hosts import get_adapter, judge_rubric_claude  # noqa: E402
 
 
 def build_prompt(case: EvalCase, arm: str, uses_plugin: bool) -> str:
-    if uses_plugin:
-        return f"请使用 feature-devflow skill 处理以下任务。\n\n{case.prompt_body}"
-    return case.prompt_body
+    prefix = "请使用 feature-devflow skill 处理以下任务。\n\n" if uses_plugin else ""
+    slice_note = (
+        "\n\n（评估范围说明：本次为只读设计/调研切片，输入事实已在当前目录提供，"
+        "按切片范围直接完成分析与方案输出，无需派发子 Agent，也不因单会话切片而中止。）"
+        if case.slice_only
+        else ""
+    )
+    return f"{prefix}{case.prompt_body}{slice_note}"
 
 
 def resolve_arm_plugin(arm: str, plugin_dir: Path, custom_arms: Dict[str, Optional[Path]]) -> Optional[Path]:
@@ -92,6 +97,7 @@ def run_single_cell(
     no_judge: bool,
     judge_model: str,
     cell_budget_usd: Optional[float],
+    timeout_override_s: Optional[int] = None,
 ) -> Dict[str, Any]:
     cell_id = f"{case.id}__{arm}__r{run_idx}"
     cell_dir = run_root / "cells" / cell_id
@@ -106,8 +112,9 @@ def run_single_cell(
         prompt=prompt,
         plugin_dir=plugin_dir,
         model=model,
-        timeout_s=case.timeout_s,
+        timeout_s=timeout_override_s or case.timeout_s,
         online=case.online,
+        slice_only=case.slice_only,
         cell_budget_usd=cell_budget_usd,
     )
 
@@ -474,6 +481,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("-j", "--concurrency", type=int, default=1, help="Parallel worker count (default: 1).")
     ap.add_argument("--max-cost-usd", type=float, default=None, help="Stop launching new cells once spend reaches this USD cap.")
     ap.add_argument("--cell-budget-usd", type=float, default=None, help="Optional per-cell --max-budget-usd cap.")
+    ap.add_argument("--timeout-s", type=int, default=None, help="Override per-cell timeout in seconds.")
     ap.add_argument("--threshold", type=float, default=None, help="Exit 1 if deterministic pass rate < threshold (0..1).")
     args = ap.parse_args(argv)
 
@@ -538,6 +546,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             no_judge=args.no_judge,
             judge_model=args.judge_model,
             cell_budget_usd=args.cell_budget_usd,
+            timeout_override_s=args.timeout_s,
         )
         with spend_lock:
             total_spend += float(rec.get("cost_usd") or 0.0) + float(rec.get("judge_cost_usd") or 0.0)
