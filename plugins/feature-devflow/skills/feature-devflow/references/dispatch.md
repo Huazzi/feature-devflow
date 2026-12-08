@@ -16,13 +16,13 @@ Roles live in `roles/` beside `SKILL.md`: `explorer.md`, `researcher.md`, `archi
 
 Lens count follows uncertainty, never a fixed quota. Short-circuit redundant dispatches:
 
-- **Small or closed-context scope**: when the relevant workspace has ≤ 5 files or is a self-contained spec/input document with no larger codebase to search, use **at most 1 explorer** in Step 1 (or inspect directly yourself)—never spawn 2–3 explorers to re-read the same small file.
+- **Small or closed-context scope**: when the relevant workspace has ≤ 5 files or is a self-contained spec/input document with no larger codebase to search, use **at most 1 explorer** in Step 1 (or inspect directly yourself)—never spawn 2–3 explorers to re-read the same small file. For `High risk` tasks, still cover the conventions and test-boundaries lens (via that explorer or your own inspection) and record it in `findings.md`.
 - **Blocked discussion draft**: when a module is blocked on missing external contracts and can only yield a provisional discussion draft, skip multi-architect debate and record the blocking technical checks—**except** for `high-risk` modules, keep **1 focused Risk & compatibility architect** (or an explicit threat-boundary pass covering trust boundaries/SSRF, credential & header sanitization, cache/revocation enforcement, and fail-closed error handling) so concrete security defenses stay intact. Still write a provisional `architecture.md` blueprint.
 - **Module-level risk**: Steps 1 and 5 follow task class; Step 2 follows each module's own risk (`standard` modules inside a high-risk task use standard counts).
 
 | Situation | Agents |
 | --- | --- |
-| Step 1, initial probe or small/closed scope (≤ 5 relevant files) | 0–1 explorer to verify class and callers; expand to 2–3 only on larger Medium/High-risk codebases. |
+| Step 1, initial probe or small/closed scope (≤ 5 relevant files) | 0–1 explorer to verify class and callers (High risk: still cover conventions/test boundaries); expand to 2–3 only on larger Medium/High-risk codebases. |
 | Step 1, whole requirement (larger codebase) | Medium: 2 explorers. High risk: 3 explorers. |
 | Step 2, module that reuses or lightly extends existing code | 0–1 explorer (skip if Step 1 verified callers & reuse), 0 architects. |
 | Step 2, module with a real design trade-off | 0–1 explorer (skip if Step 1 verified local code/primitives), + 1 researcher for general technical problems, + 2 architects (add risk architect only when the module itself is `high-risk`). |
