@@ -31,6 +31,12 @@ One block per module, written before coding it.
 
 - 
 
+## Shortcuts / Known Ceilings (optional)
+
+Record any `shortcut: <limit>, <when to upgrade>` markers introduced in code (`None` if none).
+
+- None
+
 ## Remaining Work
 
 - 

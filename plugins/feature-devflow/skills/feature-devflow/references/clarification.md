@@ -1,43 +1,36 @@
 # Clarification Protocol
 
-Use throughout planning to separate user decisions from technical checks, and to write the Gate 1 decision list. Adapted from the clarify command of github/spec-kit.
+Use throughout planning to separate user decisions from technical checks, and to write the Gate 1 decision list. Adapted from github/spec-kit.
 
 ## Route Open Questions
 
 | Kind | Action |
 | --- | --- |
-| Business preference or scope trade-off | Explain the consequences and ask the user to decide. |
-| Technical fact that determines whether the approach can work | Verify it now; keep affected choices provisional until evidence resolves it. |
-| Implementation detail or environment check that does not change the approach | Schedule it for the relevant implementation or verification step, with a completion condition. |
+| Business preference or scope trade-off | Explain consequences and ask the user to decide. |
+| Technical fact determining whether the approach works | Verify now; keep affected choices provisional until evidence resolves it. |
+| Implementation detail or environment check that does not change the approach | Schedule for its later implementation or verification step with a completion condition. |
 
-Use available code, supplied materials, public documentation, and authorized checks before requesting information. If external evidence is needed, ask for the specific contract, sample, or access needed and explain which choice it affects; continue independent work. An unanswered technical question does not become a user preference after Step 1.
-
-When missing supplier evidence blocks a candidate, check which parts of the guarantee the application could own using available interfaces and repository capabilities. Where both boundaries are plausible, compare them under the same requirements and failure scenarios. Identify the smallest check that could change the choice and the affected modules. Keep viable but unverified choices provisional, and draft application-owned contracts and acceptance scenarios that do not depend on the missing fact.
-
-For each technical check, record in `task_plan.md`: missing evidence, next action and who can perform it or supply the input, completion condition and when it is needed, affected modules/choices and what changes if the assumption fails, and status with a result link. Execute available checks rather than only listing them. Keep evidence and results in `findings.md`; summarize only decision-relevant blockers in `design-review.md`, referencing the task instead of duplicating it.
-
-Close a check on evidence, including evidence that rules out the approach; in that case reopen the affected choices and dependents. How open checks affect Gate 1 is defined once under "Readiness and Verification States" in `SKILL.md`; later-stage checks keep their due step and do not require production integration tests before Gate 1.
+- Check code, supplied material, public docs, and authorized checks before asking. When external evidence is needed, request the specific contract, sample, or access, state which choice it affects, and continue independent work. An unanswered technical question never becomes a user preference after Step 1.
+- When missing upstream evidence blocks a candidate, check what guarantee the application can own using existing interfaces/primitives, compare plausible boundaries under the same failure scenarios, identify the smallest check that could change the choice, keep unverified choices provisional, and draft application-owned contracts and acceptance scenarios independent of the missing fact.
+- Track each technical check once in `task_plan.md` (missing evidence, next action & owner/provider, completion condition & due step, affected modules/choices & consequence if false, status + link to `findings.md`). Execute available checks instead of merely listing them; keep evidence in `findings.md` and summarize only decision-relevant blockers in `design-review.md`.
+- Close a check only on evidence (if evidence rules out the approach, reopen affected choices and dependents). Gate 1 readiness follows `SKILL.md` (direction approval never closes a technical check; later-stage checks keep their due step without requiring prod integration tests before Gate 1).
 
 ## Asking in Step 1
 
-- Rank candidate questions by impact times uncertainty. Keep the ones that change the design or the tests; leave out questions the repository or public practice already answers.
-- Ask at most 5 questions in Step 1, one at a time, revealing no later question in advance.
-- Format each question:
+- Rank questions by impact × uncertainty; drop anything the repo or public practice answers.
+- Ask at most **5 questions**, one at a time, revealing no later question early:
 
   ```text
-  **Question:** a full sentence ending in `?`
-  **Why it matters:** one sentence on the stake for acceptance or shipping.
-  **Recommended (for a genuine choice):** the proposed answer and one or two sentences of reasoning.
+  **Question:** <full sentence ending in ?>
+  **Why it matters:** <one sentence on acceptance or shipping stake>
+  **Recommended (for a genuine choice):** <proposed answer + 1-2 sentences of reasoning>
   ```
 
-  Present 2 to 5 options in a short table when the question has several plausible answers.
-- The user may answer with an option letter, "recommended", or their own words. When a reply is ambiguous, ask one quick disambiguation without using up a question.
-- Record each accepted answer as `Q -> A` in the Clarification Log of `task_plan.md` and apply it to the relevant section of the plan.
-- Stop when the ambiguities are resolved, the user says they are done, or the limit is reached.
-- After Step 1, use the routing above. Ask for essential information when needed; only genuine user decisions go into the Gate 1 decision list.
+  Add a 2–5 option table only when several plausible answers exist.
+- Accept an option letter, "recommended", or free text (one quick disambiguation if unclear, not counting against the cap). Log each answer as `Q -> A` in `task_plan.md` and apply it. Stop once resolved, user stops, or cap is reached.
 
 ## Decision List (Gate 1)
 
-Default to a recommendation with its evidence, impact/cost, and what needs approval. A single sufficient approach is a complete review item; approval of a new store or dependency does not require an alternative.
+Default to a **single recommendation** with evidence, impact/cost, and what needs approval—approving a new store or dependency needs no artificial alternative.
 
-Add a comparison only for a useful alternative addressing the same decision under the same requirements and constraints. Explain the real trade-off; mark an unverified alternative as conditional. Record candidates that violate confirmed constraints as rejected, not selectable alternatives. A proposal to change a constraint must state the exact change and its impact. Split independent decisions rather than bundling unrelated choices into A/B.
+Add an alternative **only** for a real trade-off answering the same decision under the same requirements and constraints (mark unverified alternatives conditional). List constraint-violating candidates as rejected, never as selectable options. Proposals to change a constraint must state the exact change and impact. Split independent decisions instead of bundling unrelated choices into A/B.

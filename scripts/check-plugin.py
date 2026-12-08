@@ -242,6 +242,21 @@ def main() -> int:
             f"Claude Code manifest 'agents' {sorted(declared)} != generated agents {sorted(expected)}"
         )
 
+    # 9. Eval suite input references exist under docs/eval-inputs/
+    eval_cases_path = ROOT / "evals" / "cases.py"
+    if eval_cases_path.is_file():
+        eval_spec = importlib.util.spec_from_file_location("eval_cases", eval_cases_path)
+        eval_cases = importlib.util.module_from_spec(eval_spec)
+        sys.modules["eval_cases"] = eval_cases
+        eval_spec.loader.exec_module(eval_cases)  # type: ignore[union-attr]
+        for case in eval_cases.CASES:
+            for rel in case.source_files:
+                src = ROOT / "docs" / "eval-inputs" / rel
+                if not src.is_file():
+                    errors.append(
+                        f"Eval case '{case.id}' references missing input: docs/eval-inputs/{rel}"
+                    )
+
     if errors:
         print("Plugin consistency check FAILED:", file=sys.stderr)
         for err in errors:

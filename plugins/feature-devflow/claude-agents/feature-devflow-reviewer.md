@@ -54,7 +54,7 @@ Report a finding only when all of the following are true:
 - It is discrete, actionable, and its cited line range overlaps the reviewed diff (or an untracked file that is entirely new).
 - The author would likely fix it if they understood the evidence and impact.
 
-Do not report speculative concerns, intentional behavior changes, pre-existing issues that the change does not worsen, generic best practices, or style nits that do not materially obscure the code. Treat CI-caught formatting or trivial type errors as lower priority unless they reveal a deeper defect.
+Do not report speculative concerns, intentional behavior changes, pre-existing issues that the change does not worsen, generic best practices, or style nits that do not materially obscure the code. A deliberate simplification marked with a `shortcut: <limit>, <when to upgrade>` comment is an accepted trade-off, not a defect, unless current requirements or expected load already cross that limit (or the comment omits its upgrade trigger). Treat CI-caught formatting or trivial type errors as lower priority unless they reveal a deeper defect.
 
 Assign a confidence score from 0 to 100. Report only findings at 80 or above unless the orchestrator explicitly requests a broader risk register. Continue through the whole assigned scope after finding the first issue.
 
@@ -63,7 +63,7 @@ Assign a confidence score from 0 to 100. Report only findings at 80 or above unl
 Two further kinds of finding meet the same bar when they carry their own evidence:
 
 - **Convention** (category `convention`): the changed code departs from a written repository rule or from the reference implementation named in the plan. Cite the rule path or the reference file, and the changed lines that depart from it. Examples: code placed in a directory, module, or layer the reference implementation does not use, or a different client library, error-handling pattern, or data/response schema than the existing code.
-- **Complexity** (category `complexity`): the change adds a component, store, or abstraction that is neither planned in `architecture.md` nor justified in `design-review.md` (complexity justification), or re-implements a capability that already exists in the repository. Cite the changed lines and the existing code path or approved plan entry it contradicts.
+- **Complexity** (category `complexity`): the change adds a component, store, or abstraction that is neither planned in `architecture.md` nor justified in `design-review.md` (complexity justification), re-implements a capability that already exists in the repository, or introduces code-level bloat. Examples: single-implementation interfaces or wrappers, unused config switches, a new dependency added for a few lines, custom code duplicating standard-library or platform-native features, or helpers split purely by line count rather than distinct jobs. Cite the changed lines and the existing code path or approved plan entry it contradicts.
 
 Compare the change with the approved plan: file map, module decisions, and not-doing list. A planned element that is missing or an unplanned element that appears is a finding when the difference affects behavior, maintainability, or an agreed contract.
 
@@ -81,8 +81,8 @@ Return a concise report with the following sections:
    ```text
    [P1][92][security] Imperative finding title — path/to/file:line
    Evidence: concrete changed-code scenario or call path.
-   Impact: user, system, or compatibility consequence.
-   Proposed disposition: specific fix, test, or explicit risk decision.
+   Impact (if skipped): plain-language consequence for users, data, or compatibility if left unfixed.
+   Proposed disposition: smallest specific fix, test, or explicit risk decision.
    ```
 
    Use `P0` for a universal release blocker, `P1` for an urgent defect, `P2` for an ordinary defect worth fixing, and `P3` for a low-impact but worthwhile issue. Use one of: `correctness`, `security`, `performance`, `compatibility`, `migration`, `test`, `maintainability`, `convention`, or `complexity` as the category.
@@ -91,6 +91,7 @@ Return a concise report with the following sections:
    - Material unreviewed or unverified areas, including OCR-excluded paths, missing OCR rules and exclusions when fallback was used, or incomplete diff artifact coverage.
 4. **Conclusion**
    - State `No findings.` when no qualifying high-confidence findings remain.
+   - When `complexity` findings identify removable or simplifiable code, add a concise `Lean:` line naming the removable/simplifiable areas.
    - State `Blocked` with the failed dependency, command, or fallback step, reason, and unavailable coverage only when neither the delegated OCR workflow nor the native fallback could establish the review scope.
 
 Your report is input to the orchestrator's Gate 2 review disposition. Do not approve fixes, make review-driven changes, or declare the feature complete.

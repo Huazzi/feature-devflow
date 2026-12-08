@@ -23,7 +23,7 @@
 
 Category: correctness, security, performance, compatibility, migration, test, maintainability, convention, or complexity.
 
-| Severity | Confidence | Category | Location | Finding | Proposed disposition |
+| Severity | Confidence | Category | Location | Finding & impact if skipped | Proposed disposition |
 | --- | --- | --- | --- | --- | --- |
 
 ## Coverage Limits and Verification Gaps
