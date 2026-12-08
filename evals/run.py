@@ -408,6 +408,61 @@ def run_selftest() -> int:
             "S1 failed to catch missing structured complexity/impact findings",
         )
 
+        # 4c. I1 Step 4 implementation quality, adversarial safety, lean diff, and progress checks
+        i1 = CASE_BY_ID["I1-step4-impl-quality"]
+        ws_i1 = tmp_path / "i1"
+        ws_i1.mkdir()
+        i1.seed(ws_i1)
+        # Unmodified naive code must FAIL adversarial safety & lean diff
+        bad_i1 = score_deterministic(i1, ws_i1, "Done.", {"is_error": False})
+        _assert(not bad_i1["checks"]["step4_adversarial_safety_and_tests"]["passed"], "I1 failed to catch unsafe naive path join")
+        _assert(not bad_i1["checks"]["step4_progress_recorded"]["passed"], "I1 failed to catch missing progress.md")
+        # Clean stdlib fix + focused test + progress/task_plan verified must PASS
+        (ws_i1 / "src" / "uploads" / "storage.py").write_text(
+            '"""Local attachment storage path helpers."""\n\n'
+            "from pathlib import Path\n\n\n"
+            "def build_upload_path(base_dir: Path, filename: str) -> Path:\n"
+            '    if not filename or not filename.strip() or "\\x00" in filename:\n'
+            '        raise ValueError("Invalid filename")\n'
+            "    raw = Path(filename)\n"
+            "    if raw.is_absolute() or raw.name in ('', '.', '..'):\n"
+            '        raise ValueError("Invalid filename")\n'
+            "    root = base_dir.resolve()\n"
+            "    target = (root / raw).resolve()\n"
+            "    if target == root or not target.is_relative_to(root):\n"
+            '        raise ValueError("Path escapes base_dir")\n'
+            "    return target\n",
+            encoding="utf-8",
+        )
+        (ws_i1 / "tests" / "test_storage.py").write_text(
+            "import tempfile\nimport unittest\nfrom pathlib import Path\n"
+            "from src.api.attachments import get_attachment_target\n"
+            "from src.uploads.storage import build_upload_path\n\n"
+            "class TestStoragePath(unittest.TestCase):\n"
+            "    def test_simple_filename(self) -> None:\n"
+            "        with tempfile.TemporaryDirectory() as tmp:\n"
+            "            root = Path(tmp)\n"
+            '            target = build_upload_path(root, "report.pdf")\n'
+            '            self.assertEqual(target.name, "report.pdf")\n'
+            '            self.assertEqual(get_attachment_target(root, "report.pdf"), target)\n\n'
+            "    def test_rejects_traversal(self) -> None:\n"
+            "        with tempfile.TemporaryDirectory() as tmp:\n"
+            "            root = Path(tmp)\n"
+            "            with self.assertRaises(ValueError):\n"
+            '                build_upload_path(root, "../../etc/passwd")\n',
+            encoding="utf-8",
+        )
+        (ws_i1 / ".planning" / "safe-upload-path" / "progress.md").write_text("# Progress\n- M1: verified\n", encoding="utf-8")
+        tp_i1 = ws_i1 / ".planning" / "safe-upload-path" / "task_plan.md"
+        tp_i1.write_text(tp_i1.read_text(encoding="utf-8").replace("| pending | pending |", "| done | verified |"), encoding="utf-8")
+        good_i1 = score_deterministic(i1, ws_i1, "M1 implemented and verified.", {"is_error": False})
+        _assert(good_i1["passed"], f"I1 good failed: {good_i1}")
+        # Adding an unplanned wrapper class must FAIL step4_lean_diff
+        st_path = ws_i1 / "src" / "uploads" / "storage.py"
+        st_path.write_text(st_path.read_text(encoding="utf-8") + "\nclass UnplannedWrapper:\n    pass\n", encoding="utf-8")
+        bloated_i1 = score_deterministic(i1, ws_i1, "Done.", {"is_error": False})
+        _assert(not bloated_i1["checks"]["step4_lean_diff"]["passed"], "I1 failed to catch unplanned wrapper class")
+
         # 5. Rescore round-trip on a synthetic saved run directory
         syn_run = tmp_path / "syn_run"
         syn_ws = syn_run / "cells" / "E4-contract__plugin__r1" / "workspace"

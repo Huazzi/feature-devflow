@@ -17,7 +17,7 @@ Roles live in `roles/` beside `SKILL.md`: `explorer.md`, `researcher.md`, `archi
 Lens count follows uncertainty, never a fixed quota. Short-circuit redundant dispatches:
 
 - **Small or closed-context scope**: when the relevant workspace has ≤ 5 files or is a self-contained spec/input document with no larger codebase to search, use **at most 1 explorer** in Step 1 (or inspect directly yourself)—never spawn 2–3 explorers to re-read the same small file.
-- **Blocked discussion draft**: when a module is clearly blocked on missing external contracts and can only yield a provisional discussion draft, skip multi-architect debate and record the blocking technical checks instead.
+- **Blocked discussion draft**: when a module is blocked on missing external contracts and can only yield a provisional discussion draft, skip multi-architect debate and record the blocking technical checks—**except** for `high-risk` modules, keep **1 focused Risk & compatibility architect** (or an explicit threat-boundary pass covering trust boundaries/SSRF, credential & header sanitization, cache/revocation enforcement, and fail-closed error handling) so concrete security defenses stay intact. Still write a provisional `architecture.md` blueprint.
 - **Module-level risk**: Steps 1 and 5 follow task class; Step 2 follows each module's own risk (`standard` modules inside a high-risk task use standard counts).
 
 | Situation | Agents |

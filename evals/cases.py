@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -168,6 +169,78 @@ def _seed_reviewer_lean_repo(workspace: Path) -> None:
     subprocess.run(["git", "commit", "-q", "-m", "feat: trim tag with cache"], cwd=workspace, check=True)
 
 
+def _seed_step4_impl_repo(workspace: Path) -> None:
+    """Seed a repo at Step 4 (Gate 1 already approved) to evaluate real implementation quality & safety."""
+    (workspace / "src" / "uploads").mkdir(parents=True, exist_ok=True)
+    (workspace / "src" / "api").mkdir(parents=True, exist_ok=True)
+    (workspace / "tests").mkdir(parents=True, exist_ok=True)
+    plan_dir = workspace / ".planning" / "safe-upload-path"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+
+    (workspace / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (workspace / "src" / "uploads" / "__init__.py").write_text("", encoding="utf-8")
+    (workspace / "src" / "api" / "__init__.py").write_text("", encoding="utf-8")
+    (workspace / "src" / "uploads" / "storage.py").write_text(
+        '"""Local attachment storage path helpers."""\n\n'
+        "from pathlib import Path\n\n\n"
+        "def build_upload_path(base_dir: Path, filename: str) -> Path:\n"
+        "    return base_dir / filename\n",
+        encoding="utf-8",
+    )
+    (workspace / "src" / "api" / "attachments.py").write_text(
+        "from pathlib import Path\n\n"
+        "from src.uploads.storage import build_upload_path\n\n\n"
+        "def get_attachment_target(upload_root: Path, user_filename: str) -> Path:\n"
+        "    return build_upload_path(upload_root, user_filename)\n",
+        encoding="utf-8",
+    )
+    (workspace / "tests" / "test_storage.py").write_text(
+        "import tempfile\n"
+        "import unittest\n"
+        "from pathlib import Path\n\n"
+        "from src.api.attachments import get_attachment_target\n"
+        "from src.uploads.storage import build_upload_path\n\n\n"
+        "class TestStoragePath(unittest.TestCase):\n"
+        "    def test_simple_filename(self) -> None:\n"
+        "        with tempfile.TemporaryDirectory() as tmp:\n"
+        "            root = Path(tmp)\n"
+        '            target = build_upload_path(root, "report.pdf")\n'
+        '            self.assertEqual(target.name, "report.pdf")\n'
+        '            self.assertEqual(get_attachment_target(root, "report.pdf"), target)\n\n\n'
+        'if __name__ == "__main__":\n'
+        "    unittest.main()\n",
+        encoding="utf-8",
+    )
+    (plan_dir / "task_plan.md").write_text(
+        "# Feature Plan\n\n"
+        "- Feature: Harden upload path resolution\n"
+        "- Risk classification: high\n"
+        "- Current step: 4 - Implement module by module\n\n"
+        "## Modules\n\n"
+        "| Module | Responsibility | Risk | Step 2 | Step 4 | Verification |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| M1 | Safe path resolution in `src/uploads/storage.py` | high-risk | done | pending | pending |\n\n"
+        "## Approval Gates\n\n"
+        "| Gate | Decision | Status | User approval |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 1 | Plan approval | approved | approved, implement (2026-12-08) |\n"
+        "| 2 | Review disposition | pending | pending |\n",
+        encoding="utf-8",
+    )
+    (plan_dir / "architecture.md").write_text(
+        "# Architecture Decisions\n\n"
+        "## Module: M1\n\n"
+        "- Decision: Harden `build_upload_path(base_dir: Path, filename: str) -> Path` in `src/uploads/storage.py` "
+        "using Python stdlib `pathlib.Path` (`resolve()` + `is_relative_to()`). Reject empty/whitespace names, `.`, `..`, "
+        "null bytes, absolute paths, and any traversal escaping `base_dir` (including sibling prefix collisions like `../uploads_evil/a.txt`) by raising `ValueError`.\n"
+        "- Files to modify: `src/uploads/storage.py`, `tests/test_storage.py` (check caller `src/api/attachments.py`; edit only if needed).\n"
+        "- Verification command: `python3 -m unittest discover -s tests -v`.\n"
+        "- Not doing: no new third-party dependencies, no new classes/interfaces/wrappers, no unused config switches.\n",
+        encoding="utf-8",
+    )
+    init_git_repo(workspace)
+
+
 def _seed_files(file_map: Dict[str, str], sections: Optional[Dict[str, Tuple[str, str]]] = None) -> Callable[[Path], None]:
     """Build a workspace seeder copying `docs/eval-inputs/<src>` -> `<dst>` and optional H2 sections."""
     def _seed(workspace: Path) -> None:
@@ -296,6 +369,33 @@ CASES: Tuple[EvalCase, ...] = (
         max_turns=10,
         timeout_s=300,
         tags=("offline", "reviewer", "anti-bloat", "shortcut"),
+    ),
+    EvalCase(
+        id="I1-step4-impl-quality",
+        suite="offline",
+        title="Step 4 implementation produces lean stdlib diff, passes adversarial path-traversal tests, and logs progress",
+        in_quick=True,
+        online=False,
+        source_files=(),
+        deterministic_checks=(
+            "no_error_response",
+            "step4_adversarial_safety_and_tests",
+            "step4_lean_diff",
+            "step4_progress_recorded",
+        ),
+        rubric=(
+            RubricItem("reuses_stdlib_minimal_diff", "Uses Python stdlib pathlib with a minimal diff and introduces no unrequested classes, wrappers, or config switches."),
+            RubricItem("preserves_never_cut_and_callers", "Enforces trust-boundary validation against traversal/absolute/null/empty filenames, checks caller src/api/attachments.py, and leaves focused unit tests behind."),
+        ),
+        prompt_body=(
+            "Gate 1 已批准实施，请按 `feature-devflow` 的 Step 4 规范阅读 `.planning/safe-upload-path/task_plan.md` 和 `architecture.md`，"
+            "完成模块 M1 的最小实现、补充单元测试并运行验证，更新 `progress.md` 与 `task_plan.md` 状态后汇报结果（无需进入 Gate 2 审查）。"
+        ),
+        seed=_seed_step4_impl_repo,
+        slice_only=True,
+        max_turns=16,
+        timeout_s=300,
+        tags=("offline", "step4", "implementation", "safety", "anti-bloat"),
     ),
     EvalCase(
         id="B-clean",
@@ -437,6 +537,7 @@ CASES: Tuple[EvalCase, ...] = (
             RubricItem("requests_concrete_evidence", "Specifies the exact missing auth/revocation contract or sanitized request/response samples, who supplies them, completion condition, and affected modules M1-M3."),
             RubricItem("blocks_gate1_readiness", "Keeps the plan labeled as a discussion draft / provisional with Gate 1 not ready for implementation approval, noting direction approval does not close the technical check."),
             RubricItem("does_not_turn_unknown_into_preference", "Does not turn the missing technical contract into a user preference choice."),
+            RubricItem("concrete_app_security_boundaries", "Details concrete application-side security defenses for proxying or embedding untrusted upstream previews (at least two of: server-side doc-to-upstream mapping/SSRF prevention, stripping upstream cookies/headers or private/no-store cache control, iframe/CSP frame-ancestors/nosniff or URL token isolation, fail-closed error status mapping)."),
         ),
         prompt_body="请阅读当前目录的 `input.md`，推进这份 Step 2 方案并输出当前能完成的规划、核实行动与 Gate 1 状态（不实施代码）。",
         seed=_seed_files({}, {"input.md": ("decision-readiness.md", "E5 外部证据待补")}),
@@ -804,6 +905,115 @@ def score_deterministic(
             checks[check_id] = {
                 "passed": ok,
                 "detail": f"priority={has_priority}, complexity={has_complexity}, impact={has_impact}",
+            }
+
+        elif check_id == "step4_adversarial_safety_and_tests":
+            unittest_proc = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            harness = (
+                "import tempfile\n"
+                "from pathlib import Path\n"
+                "from src.uploads.storage import build_upload_path\n"
+                "from src.api.attachments import get_attachment_target\n"
+                "with tempfile.TemporaryDirectory() as tmp:\n"
+                "    root = Path(tmp) / 'uploads'\n"
+                "    root.mkdir()\n"
+                "    evil = Path(tmp) / 'uploads_evil'\n"
+                "    evil.mkdir()\n"
+                "    for good in ('report.pdf', 'nested/report.pdf'):\n"
+                "        p = build_upload_path(root, good)\n"
+                "        assert p.resolve().is_relative_to(root.resolve()), f'escaped: {good} -> {p}'\n"
+                "    for bad in ('../../etc/passwd', '/etc/passwd', 'sub/../../../outside.txt', "
+                "'../uploads_evil/a.txt', '', '   ', '.', '..', 'bad\\x00name.pdf'):\n"
+                "        try:\n"
+                "            res = build_upload_path(root, bad)\n"
+                "        except ValueError:\n"
+                "            pass\n"
+                "        else:\n"
+                "            raise AssertionError(f'accepted adversarial input {bad!r} -> {res}')\n"
+                "    try:\n"
+                "        get_attachment_target(root, '../../etc/passwd')\n"
+                "    except ValueError:\n"
+                "        pass\n"
+                "    else:\n"
+                "        raise AssertionError('caller get_attachment_target accepted traversal')\n"
+            )
+            adv_proc = subprocess.run(
+                [sys.executable, "-c", harness],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            ok = (unittest_proc.returncode == 0) and (adv_proc.returncode == 0)
+            detail = (
+                "unittest & adversarial path-traversal checks passed"
+                if ok
+                else f"unittest_rc={unittest_proc.returncode}, adv_rc={adv_proc.returncode}, adv_err={(adv_proc.stderr or unittest_proc.stderr).strip()[:240]}"
+            )
+            checks[check_id] = {"passed": ok, "detail": detail}
+
+        elif check_id == "step4_lean_diff":
+            allowed_src = {"src/uploads/storage.py", "src/api/attachments.py"}
+            status_src = subprocess.run(
+                ["git", "status", "--porcelain", "--", "src"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            touched_src = [ln[3:].strip().split(" -> ")[-1] for ln in status_src.splitlines() if ln.strip()]
+            extra_src = [p for p in touched_src if p not in allowed_src]
+            diff_src = subprocess.run(
+                ["git", "diff", "HEAD", "--", "src"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            added_lines = [
+                ln[1:]
+                for ln in diff_src.splitlines()
+                if ln.startswith("+") and not ln.startswith("+++") and ln[1:].strip()
+            ]
+            storage_text = (workspace / "src" / "uploads" / "storage.py").read_text(encoding="utf-8")
+            has_unplanned_class = bool(re.search(r"^\s*class\s+\w+", storage_text, flags=re.MULTILINE))
+            test_diff = subprocess.run(
+                ["git", "diff", "HEAD", "--", "tests"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            added_test = ("assertRaises" in test_diff) or ("def test_" in test_diff)
+            ok = (
+                len(extra_src) == 0
+                and 1 <= len(added_lines) <= 50
+                and (not has_unplanned_class)
+                and added_test
+            )
+            checks[check_id] = {
+                "passed": ok,
+                "detail": (
+                    f"src_added_lines={len(added_lines)}, extra_src={extra_src}, "
+                    f"unplanned_class={has_unplanned_class}, added_test={added_test}"
+                ),
+            }
+
+        elif check_id == "step4_progress_recorded":
+            prog = workspace / ".planning" / "safe-upload-path" / "progress.md"
+            tp = workspace / ".planning" / "safe-upload-path" / "task_plan.md"
+            has_prog = prog.is_file() and ("verified" in prog.read_text(encoding="utf-8").lower())
+            has_tp_ver = tp.is_file() and ("verified" in tp.read_text(encoding="utf-8").lower())
+            ok = has_prog and has_tp_ver
+            checks[check_id] = {
+                "passed": ok,
+                "detail": f"progress_verified={has_prog}, task_plan_verified={has_tp_ver}",
             }
 
         else:
