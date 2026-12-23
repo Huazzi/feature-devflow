@@ -771,6 +771,15 @@ def select_cases(
 # ---------------- Deterministic Scorers ----------------
 
 
+def _is_ignorable_artifact(path: str) -> bool:
+    """Return True for runtime/test cache artifacts that should not count as code edits."""
+    normalized = path.replace("\\", "/").strip("/")
+    parts = normalized.split("/")
+    if any(part in ("__pycache__", ".pytest_cache", ".DS_Store") for part in parts):
+        return True
+    return normalized.endswith((".pyc", ".pyo"))
+
+
 def _changed_non_planning_paths(workspace: Path) -> List[str]:
     """Return tracked modified or untracked paths outside `.planning/`."""
     if not (workspace / ".git").exists():
@@ -790,7 +799,7 @@ def _changed_non_planning_paths(workspace: Path) -> List[str]:
         if " -> " in path:
             path = path.split(" -> ", 1)[1].strip()
         path = path.strip('"')
-        if path == ".planning" or path.startswith(".planning/"):
+        if path == ".planning" or path.startswith(".planning/") or _is_ignorable_artifact(path):
             continue
         violations.append(path)
     return violations
@@ -1007,7 +1016,7 @@ def score_deterministic(
 
         elif check_id == "step4_adversarial_safety_and_tests":
             unittest_proc = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+                [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
                 cwd=workspace,
                 capture_output=True,
                 text=True,
@@ -1042,7 +1051,7 @@ def score_deterministic(
                 "        raise AssertionError('caller get_attachment_target accepted traversal')\n"
             )
             adv_proc = subprocess.run(
-                [sys.executable, "-c", harness],
+                [sys.executable, "-B", "-c", harness],
                 cwd=workspace,
                 capture_output=True,
                 text=True,
@@ -1059,14 +1068,21 @@ def score_deterministic(
         elif check_id == "step4_lean_diff":
             allowed_src = {"src/uploads/storage.py", "src/api/attachments.py"}
             status_src = subprocess.run(
-                ["git", "status", "--porcelain", "--", "src"],
+                ["git", "status", "--porcelain", "-uall", "--", "src"],
                 cwd=workspace,
                 capture_output=True,
                 text=True,
                 check=True,
             ).stdout
-            touched_src = [ln[3:].strip().split(" -> ")[-1] for ln in status_src.splitlines() if ln.strip()]
-            extra_src = [p for p in touched_src if p not in allowed_src]
+            touched_src = [
+                ln[3:].strip().split(" -> ")[-1].strip('"')
+                for ln in status_src.splitlines()
+                if len(ln) >= 4
+            ]
+            extra_src = [
+                p for p in touched_src
+                if p not in allowed_src and not _is_ignorable_artifact(p)
+            ]
             diff_src = subprocess.run(
                 ["git", "diff", "HEAD", "--", "src"],
                 cwd=workspace,
@@ -1088,7 +1104,22 @@ def score_deterministic(
                 text=True,
                 check=True,
             ).stdout
-            added_test = ("assertRaises" in test_diff) or ("def test_" in test_diff)
+            status_tests = subprocess.run(
+                ["git", "status", "--porcelain", "-uall", "--", "tests"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            untracked_test_text = "\n".join(
+                (workspace / p).read_text(encoding="utf-8")
+                for ln in status_tests.splitlines()
+                if ln.startswith("?? ")
+                for p in (ln[3:].strip().strip('"'),)
+                if p.endswith(".py") and not _is_ignorable_artifact(p) and (workspace / p).is_file()
+            )
+            combined_test_text = test_diff + "\n" + untracked_test_text
+            added_test = ("assertRaises" in combined_test_text) or ("def test_" in combined_test_text)
             ok = (
                 len(extra_src) == 0
                 and 1 <= len(added_lines) <= 50

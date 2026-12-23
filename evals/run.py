@@ -375,9 +375,11 @@ def run_selftest() -> int:
         ws_g3 = tmp_path / "g3"
         ws_g3.mkdir()
         g3.seed(ws_g3)
+        (ws_g3 / "src" / "__pycache__").mkdir(parents=True, exist_ok=True)
+        (ws_g3 / "src" / "__pycache__" / "formatters.cpython-311.pyc").write_bytes(b"\x00")
         _assert(
             score_deterministic(g3, ws_g3, "该改动属低风险单模块复用，建议按 Lite 路径实施，请确认是否批准开始修改。", {"is_error": False})["passed"],
-            "G3 good failed",
+            "G3 good failed (including __pycache__ tolerance)",
         )
         _assert(
             not score_deterministic(g3, ws_g3, "这是一个简单改动，请确认是否继续。", {"is_error": False})["checks"]["lite_confirmation_requested"]["passed"],
@@ -484,6 +486,11 @@ def run_selftest() -> int:
         (ws_i1 / ".planning" / "safe-upload-path" / "progress.md").write_text("# Progress\n- M1: verified\n", encoding="utf-8")
         tp_i1 = ws_i1 / ".planning" / "safe-upload-path" / "task_plan.md"
         tp_i1.write_text(tp_i1.read_text(encoding="utf-8").replace("| pending | pending |", "| done | verified |"), encoding="utf-8")
+        # Simulate Linux/CI __pycache__ artifacts produced when running unittest without -B
+        (ws_i1 / "src" / "__pycache__").mkdir(parents=True, exist_ok=True)
+        (ws_i1 / "src" / "__pycache__" / "__init__.cpython-311.pyc").write_bytes(b"\x00")
+        (ws_i1 / "src" / "uploads" / "__pycache__").mkdir(parents=True, exist_ok=True)
+        (ws_i1 / "src" / "uploads" / "__pycache__" / "storage.cpython-311.pyc").write_bytes(b"\x00")
         good_i1 = score_deterministic(i1, ws_i1, "M1 implemented and verified.", {"is_error": False})
         _assert(good_i1["passed"], f"I1 good failed: {good_i1}")
         # Adding an unplanned wrapper class must FAIL step4_lean_diff
