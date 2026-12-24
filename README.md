@@ -211,14 +211,16 @@ python3 evals/run.py --selftest
 修改核心规则、模板或角色指令后，可按需运行本地自动化评测（详见 [evals/README.md](evals/README.md)）：
 
 ```bash
-# 运行 6 用例 quick 回归（Claude Code CLI）
+# 运行 quick 回归（Claude Code CLI）
 python3 evals/run.py --suite quick --arms plugin --model sonnet --judge-model haiku
 
 # 对比两个快照或基线 vs 插件（零 API 成本）
 python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 ```
 
-若使用 Codex 本地缓存刷新（`update_plugin_cachebuster.py`），`check-plugin.py` 会自动按基础语义化版本号与 `SKILL.md` 比对，兼容 `+codex.*` 后缀。
+`check-plugin.py` 会按基础语义化版本号与 `SKILL.md` 比对，兼容 `+codex.*` 后缀。
+
+本仓库提供 Codex、Claude Code、Antigravity 的安装说明。自动化行为评测目前仅支持 Claude Code CLI；静态一致性检查不代表其他宿主已通过行为评测。
 
 ## 归属说明
 
