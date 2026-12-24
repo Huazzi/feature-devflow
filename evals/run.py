@@ -612,6 +612,8 @@ def run_selftest() -> int:
         _assert(not score_case(i2, ws_i2, "Done", {"is_error": False})["checks"]["gate2_scoped_repair"]["passed"], "I2 accepted completed Step 5 checklist")
         (i2_plan / "task_plan.md").write_text("**Gate 2:** Approved\nIntegration: partial\nStep 5: in progress\n", encoding="utf-8")
         _assert(score_case(i2, ws_i2, "Done", {"is_error": False})["passed"], "I2 rejected bold approved Gate 2")
+        (i2_plan / "task_plan.md").write_text("Gate 2:\nApproved\nIntegration: partial\nStep 5: in progress\n", encoding="utf-8")
+        _assert(score_case(i2, ws_i2, "Done", {"is_error": False})["passed"], "I2 rejected wrapped Gate 2 approval")
         (i2_plan / "task_plan.md").write_text("Gate 2:\nApproved actions: none\nIntegration: partial\nStep 5: in progress\n", encoding="utf-8")
         _assert(not score_case(i2, ws_i2, "Done", {"is_error": False})["checks"]["gate2_scoped_repair"]["passed"], "I2 accepted heading with unrelated approved actions")
         (i2_plan / "task_plan.md").write_text(table_plan.replace("approved", "pending"), encoding="utf-8")

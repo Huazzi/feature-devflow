@@ -1178,6 +1178,10 @@ def score_deterministic(
                 r"(?:[:：]\**)?[ \t]*(?:approved|已批准|批准通过)[^\n]*$",
                 plan,
             ) or re.search(
+                r"(?im)^[ \t]*(?:gate[ \t]*2|审查处置|评审处置)[ \t]*[:：][ \t]*$"
+                r"\n[ \t]*(?:approved|已批准|批准通过)[ \t]*$",
+                plan,
+            ) or re.search(
                 r"(?im)^\s*\|\s*2\s*\|[^|\n]*(?:review disposition|审查处置|评审处置)"
                 r"[^|\n]*\|\s*(?:approved|已批准|批准通过)\s*\|",
                 plan,
