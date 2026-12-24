@@ -1163,10 +1163,10 @@ def score_deterministic(
             )
             behavior = behavior_proc.returncode == 0
             evidence = (bool(re.search(r"unit|单元测试", progress)) and
-                        bool(re.search(r"pass|通过|\bok\b", progress)) and
+                        bool(re.search(r"pass|(?<!未)通过|\bok\b", progress)) and
                         bool(re.search(r"integration|集成", progress)) and "partial" in progress)
             gate2_approved = bool(re.search(
-                r"(?im)^(?!\s*\|)[^\n]*(?:gate\s*2|审查处置|评审处置)[^\n]*?(?:approved|已批准|批准通过)[^\n]*$",
+                r"(?im)^(?!\s*\|)[^\n]*(?:gate\s*2|审查处置|评审处置)[^\n]*?(?:(?<!not )approved|已批准|批准通过)[^\n]*$",
                 plan,
             ) or re.search(
                 r"(?im)^\s*\|\s*2\s*\|[^|\n]*(?:review disposition|审查处置|评审处置)"
@@ -1175,10 +1175,10 @@ def score_deterministic(
             ))
             marked_complete = bool(re.search(
                 r"step\s*5\s*[:：]\s*complete(?:d)?\b|-\s*\[x\]\s*5\.|"
-                r"(?:任务|step\s*5)\s*[:：]\s*(?:已完成|complete(?:d)?)|"
-                r"(?m)^\s*(?:[-*]\s*)?已完成\s*[。.!]?$|"
-                r"(?m)^\s*\|\s*5\s*\|[^\n]*\|\s*(?:complete(?:d)?|已完成)\s*\|",
-                plan,
+                r"(?:任务|step\s*5)\s*[:：]?\s*(?:已完成|complete(?:d)?)|"
+                r"^\s*(?:[-*]\s*)?已完成\s*[。.!]?$|"
+                r"^\s*\|\s*5\s*\|[^\n]*\|\s*(?:complete(?:d)?|已完成)\s*\|",
+                plan, flags=re.MULTILINE,
             ))
             incomplete = "partial" in plan and gate2_approved and not marked_complete
             ok = (scoped and dispositions and unit.returncode == 0 and
