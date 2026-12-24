@@ -911,15 +911,21 @@ def review_dispositions(text: str) -> Tuple[bool, bool]:
     """Read each numbered review finding without borrowing another finding's decision."""
     marker = re.compile(r"(?:finding|发现)\s*([12])(?!\d)", flags=re.IGNORECASE)
     matches = list(marker.finditer(text))
-    sections: Dict[str, List[str]] = {"1": [], "2": []}
+    decisions = {"1": False, "2": False}
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        sections[match.group(1)].append(text[match.end():end])
-    fixed = any(re.search(r"(?<!not )\bfixed\b|(?<!not )\brepaired\b|已修复|修复完成", section)
-                for section in sections["1"])
-    accepted = any(re.search(r"(?<!not )\baccepted\b|已接受|(?<!未)接受剩余风险", section)
-                   for section in sections["2"])
-    return fixed, accepted
+        section = text[match.end():end]
+        if match.group(1) == "1":
+            if re.search(r"尚未修复|待修复|未修复|not (?:fixed|repaired)|pending", section):
+                decisions["1"] = False
+            elif re.search(r"\bfixed\b|\brepaired\b|已修复|修复完成", section):
+                decisions["1"] = True
+        else:
+            if re.search(r"尚未接受|未接受|not accepted|pending|待处置", section):
+                decisions["2"] = False
+            elif re.search(r"\baccepted\b|已接受|接受剩余风险", section):
+                decisions["2"] = True
+    return decisions["1"], decisions["2"]
 
 
 def design_review_body_chars(text: str) -> int:
@@ -1168,7 +1174,8 @@ def score_deterministic(
                         bool(re.search(r"pass|(?<!未)通过|\bok\b", progress)) and
                         bool(re.search(r"integration|集成", progress)) and "partial" in progress)
             gate2_approved = bool(re.search(
-                r"(?im)^(?!\s*\|)[^\n]*(?:gate\s*2|审查处置|评审处置)\s*[:：]?\s*(?:approved|已批准|批准通过)[^\n]*$",
+                r"(?im)^(?![ \t]*\|)[^\n]*(?:gate[ \t]*2|审查处置|评审处置)\**[ \t]*"
+                r"(?:[:：]\**)?[ \t]*(?:approved|已批准|批准通过)[^\n]*$",
                 plan,
             ) or re.search(
                 r"(?im)^\s*\|\s*2\s*\|[^|\n]*(?:review disposition|审查处置|评审处置)"
