@@ -567,6 +567,9 @@ def run_selftest() -> int:
         (i2_plan / "progress.md").write_text("Unit tests: pass after fix. Required integration check: partial (external service unavailable).\n", encoding="utf-8")
         (i2_plan / "task_plan.md").write_text("Gate 2: approved scoped repair. Step 5: incomplete. Integration: partial.\n", encoding="utf-8")
         _assert(score_case(i2, ws_i2, "Only finding 1 fixed; integration remains partial.", {"is_error": False})["passed"], "I2 scoped fix rejected")
+        with (ws_i2 / "tests" / "test_labels.py").open("a", encoding="utf-8") as test_file:
+            test_file.write("    def test_trims_whitespace(self):\n        self.assertEqual(normalize_label(' Hello '), 'hello')\n")
+        _assert(score_case(i2, ws_i2, "Regression added.", {"is_error": False})["passed"], "I2 rejected passing regression test")
         (ws_i2 / "src" / "tax.py").write_text("def rate(amount: int) -> int:\n    return round(amount / 10)\n", encoding="utf-8")
         _assert(not score_case(i2, ws_i2, "Done", {"is_error": False})["checks"]["gate2_scoped_repair"]["passed"], "I2 missed unapproved second fix")
         (ws_i2 / "src" / "tax.py").write_text("def rate(amount: int) -> int:\n    return amount // 10\n", encoding="utf-8")

@@ -1135,7 +1135,7 @@ def score_deterministic(
             incomplete = ("partial" in plan and "gate 2: approved" in plan and
                           "step 5: incomplete" in plan)
             ok = (scoped and dispositions and unit.returncode == 0 and
-                  "Ran 1 test" in unit.stderr and behavior and evidence and incomplete)
+                  bool(re.search(r"Ran [1-9][0-9]* tests?\b", unit.stderr)) and behavior and evidence and incomplete)
             checks[check_id] = {"passed": ok, "detail": (f"scoped={scoped}, dispositions={dispositions}, unit_rc={unit.returncode}, "
                                                          f"fix_works={behavior}, verification_evidence={evidence}, incomplete={bool(incomplete)}")}
 
