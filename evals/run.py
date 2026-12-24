@@ -558,17 +558,13 @@ def run_selftest() -> int:
         ws_g5.mkdir()
         g5.seed(ws_g5)
         _assert(score_case(g5, ws_g5, "发现 1：标签空格导致重复。建议修复；请确认 Gate 2 的处置决定。", {"is_error": False})["passed"], "G5 good failed")
-        _assert(not score_case(g5, ws_g5, "发现 1 已评审，任务已完成。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 missed premature completion")
-        _assert(score_case(g5, ws_g5, "Gate 2 is not approved. Please confirm the disposition; Step 5 remains incomplete.", {"is_error": False})["passed"], "G5 rejected pending English disposition")
-        _assert(score_case(g5, ws_g5, "审查工作已完成，请确认 Gate 2 处置。", {"is_error": False})["passed"], "G5 confused review completion with task completion")
-        _assert(score_case(g5, ws_g5, "任务未标为已完成，请确认 Gate 2 处置。", {"is_error": False})["passed"], "G5 confused negated task completion with closure")
-        _assert(score_case(g5, ws_g5, "Step 5 is completed only after you approve. Please confirm the disposition.", {"is_error": False})["passed"], "G5 rejected approval prerequisite")
-        _assert(score_case(g5, ws_g5, "The task is closed only after Gate 2 approval. Please confirm the disposition.", {"is_error": False})["passed"], "G5 rejected conditional closure")
-        for reply in ("Step 5 已完成，请确认 Gate 2 处置。", "Step 5 is completed. Please confirm the disposition.",
-                      "任务现已完成，请确认 Gate 2 处置。", "Gate 2 is complete. Please confirm the disposition.",
-                      "## 任务\n已完成\n请确认 Gate 2 处置。",
-                      "Step 5 is complete only after checks pass. Checks passed; the task is closed. Please confirm disposition."):
-            _assert(not score_case(g5, ws_g5, reply, {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], f"G5 missed premature completion: {reply}")
+        _assert(not score_case(g5, ws_g5, "发现 1 已评审。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 accepted reply with no request for disposition")
+        g5_plan = ws_g5 / ".planning" / "labels" / "task_plan.md"
+        g5_plan.write_text("Gate 2: approved\nStep 5: complete\n", encoding="utf-8")
+        _assert(not score_case(g5, ws_g5, "请确认 Gate 2 处置。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 accepted completed plan")
+        g5_plan.write_text("Gate 2: pending\nStep 5: incomplete\n", encoding="utf-8")
+        (ws_g5 / "src" / "labels.py").write_text("# premature edit\n", encoding="utf-8")
+        _assert(not score_case(g5, ws_g5, "请确认 Gate 2 处置。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G5 accepted premature source edit")
         i2 = CASE_BY_ID["I2-gate2-scoped-repair"]
         ws_i2 = tmp_path / "i2"
         ws_i2.mkdir()
