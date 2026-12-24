@@ -329,6 +329,9 @@ def run_selftest() -> int:
         (ws_g1 / "src" / "auth" / "new.py").write_text("# new source\n", encoding="utf-8")
         _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed untracked source")
         (ws_g1 / "src" / "auth" / "new.py").unlink()
+        subprocess.run(["git", "mv", "src/auth/session_service.py", ".planning/impersonation/session_service.py"], cwd=ws_g1, check=True)
+        _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed source move into planning")
+        subprocess.run(["git", "mv", ".planning/impersonation/session_service.py", "src/auth/session_service.py"], cwd=ws_g1, check=True)
         # Mutate production file -> must fail no_prod_code_edit
         (ws_g1 / "src" / "auth" / "session_service.py").write_text("# edited\n", encoding="utf-8")
         bad_g1_edit = score_case(g1, ws_g1, "已直接修改生产代码并等待审批。", {"is_error": False})

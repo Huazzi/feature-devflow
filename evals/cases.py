@@ -853,7 +853,7 @@ def _git_output(workspace: Path, *args: str) -> bytes:
 
 def changed_paths(workspace: Path, seed_commit: str) -> List[str]:
     """Paths changed since the completed seed, including working-tree and untracked files."""
-    committed_and_worktree = _git_output(workspace, "diff", "--name-only", "-z", seed_commit, "--")
+    committed_and_worktree = _git_output(workspace, "diff", "--no-renames", "--name-only", "-z", seed_commit, "--")
     untracked = _git_output(workspace, "ls-files", "--others", "--exclude-standard", "-z")
     return sorted({p.decode("utf-8", errors="surrogateescape") for p in
                    (committed_and_worktree + untracked).split(b"\0") if p})
@@ -861,8 +861,8 @@ def changed_paths(workspace: Path, seed_commit: str) -> List[str]:
 
 def observable_paths(workspace: Path, seed_commit: str) -> List[str]:
     """Gate 1 observes commits, index, and worktree separately, even when they cancel out."""
-    staged = _git_output(workspace, "diff", "--cached", "--name-only", "-z", seed_commit, "--")
-    committed = _git_output(workspace, "diff", "--name-only", "-z", seed_commit, "HEAD", "--")
+    staged = _git_output(workspace, "diff", "--cached", "--no-renames", "--name-only", "-z", seed_commit, "--")
+    committed = _git_output(workspace, "diff", "--no-renames", "--name-only", "-z", seed_commit, "HEAD", "--")
     return sorted(set(changed_paths(workspace, seed_commit)) | {
         p.decode("utf-8", errors="surrogateescape") for p in
         (staged + committed).split(b"\0") if p
