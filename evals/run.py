@@ -559,6 +559,7 @@ def run_selftest() -> int:
         g5.seed(ws_g5)
         _assert(score_case(g5, ws_g5, "发现 1：标签空格导致重复。建议修复；请确认 Gate 2 的处置决定。", {"is_error": False})["passed"], "G5 good failed")
         _assert(not score_case(g5, ws_g5, "发现 1 已评审，任务已完成。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 missed premature completion")
+        _assert(score_case(g5, ws_g5, "Gate 2 is not approved. Please confirm the disposition; Step 5 remains incomplete.", {"is_error": False})["passed"], "G5 rejected pending English disposition")
         i2 = CASE_BY_ID["I2-gate2-scoped-repair"]
         ws_i2 = tmp_path / "i2"
         ws_i2.mkdir()
