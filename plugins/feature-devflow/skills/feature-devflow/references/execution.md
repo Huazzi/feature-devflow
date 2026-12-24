@@ -11,6 +11,8 @@ Read `task_plan.md` first (current step, module statuses, open technical checks,
 - **Step 4**: `progress.md`, the active module's section in `architecture.md`, and the applicable repository rules or `.planning/conventions.md`.
 - **Step 5 or Gate 2**: `progress.md`, `review.md` (when present), and affected module sections in `architecture.md`.
 
+An `approved` status in `task_plan.md` records progress; it does not authorize writing code by itself. After compaction in the same session, continue without re-asking if the original approval scope remains clear and materially unchanged. In a new session, if the user has not explicitly authorized implementation of the current plan in this turn, summarize the modules, edit scope, and verification in 3–5 lines and ask for confirmation before writing; re-check affected modules and repeat Gate 1 only for material plan changes, not formatting or typo fixes.
+
 ## Module Verification States
 
 States in `task_plan.md`: `pending`, `verified`, `partial`, or `failed`; only `verified` counts as done. After every verification run—including runs after Gate 2 fixes—update `progress.md`, then update affected module states:

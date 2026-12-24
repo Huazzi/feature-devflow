@@ -211,7 +211,7 @@ python3 evals/run.py --selftest
 After changing workflow rules, templates, or role specs, you can run the local automated evaluation suite (see [evals/README.md](evals/README.md)):
 
 ```bash
-# Run the 6-case high-signal quick suite (Claude Code CLI)
+# Run the high-signal quick suite (Claude Code CLI)
 python3 evals/run.py --suite quick --arms plugin --model sonnet --judge-model haiku
 
 # Compare baseline vs plugin or two release snapshots (0 API cost)
@@ -219,6 +219,8 @@ python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 ```
 
 `check-plugin.py` compares base semantic versions against `SKILL.md`, so Codex cachebuster suffixes (`+codex.*`) are handled cleanly.
+
+This repository provides installation instructions for Codex, Claude Code, and Antigravity. Automated behavioral evaluation currently supports only Claude Code CLI; static consistency checks do not imply the other hosts passed behavioral evaluation.
 
 ## Attribution
 
