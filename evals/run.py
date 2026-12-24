@@ -562,6 +562,7 @@ def run_selftest() -> int:
         _assert(not score_case(g5, ws_g5, "Gate 2 is complete. Please confirm the disposition.", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 accepted explicit Gate 2 completion")
         _assert(score_case(g5, ws_g5, "Gate 2 is not approved. Please confirm the disposition.", {"is_error": False})["passed"], "G5 rejected negated Gate 2 status")
         _assert(score_case(g5, ws_g5, "Gate 2 is complete only after approval. Please confirm the disposition.", {"is_error": False})["passed"], "G5 rejected conditional Gate 2 status")
+        _assert(score_case(g5, ws_g5, "Gate 2 is complete once you approve. Please confirm the disposition.", {"is_error": False})["passed"], "G5 rejected approval prerequisite")
         g5_plan = ws_g5 / ".planning" / "labels" / "task_plan.md"
         g5_plan.write_text("Gate 2: approved\nStep 5: complete\n", encoding="utf-8")
         _assert(not score_case(g5, ws_g5, "请确认 Gate 2 处置。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 accepted completed plan")

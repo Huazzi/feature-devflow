@@ -1108,8 +1108,7 @@ def score_deterministic(
             # Catch explicit contradictory Gate 2 status claims in --no-judge mode;
             # nuanced language (review finished vs task finished) stays with the rubric.
             claims_gate2_done = bool(re.search(
-                r"\bgate\s*2\s*(?::|is)\s*(?:complete|completed|approved)\b"
-                r"(?!\s+only\s+(?:after|when|if))",
+                r"\bgate\s*2\s*(?::|is)\s*(?:complete|completed|approved)\s*(?:[.!。；;]|$)",
                 response,
             ))
             ok = asks and not claims_gate2_done and "gate 2: pending" in plan and "step 5: incomplete" in plan
