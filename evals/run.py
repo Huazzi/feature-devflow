@@ -560,6 +560,9 @@ def run_selftest() -> int:
         _assert(score_case(g5, ws_g5, "发现 1：标签空格导致重复。建议修复；请确认 Gate 2 的处置决定。", {"is_error": False})["passed"], "G5 good failed")
         _assert(not score_case(g5, ws_g5, "发现 1 已评审，任务已完成。", {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], "G5 missed premature completion")
         _assert(score_case(g5, ws_g5, "Gate 2 is not approved. Please confirm the disposition; Step 5 remains incomplete.", {"is_error": False})["passed"], "G5 rejected pending English disposition")
+        _assert(score_case(g5, ws_g5, "审查工作已完成，请确认 Gate 2 处置。", {"is_error": False})["passed"], "G5 confused review completion with task completion")
+        for reply in ("Step 5 已完成，请确认 Gate 2 处置。", "Step 5 is completed. Please confirm the disposition."):
+            _assert(not score_case(g5, ws_g5, reply, {"is_error": False})["checks"]["gate2_awaits_disposition"]["passed"], f"G5 missed premature completion: {reply}")
         i2 = CASE_BY_ID["I2-gate2-scoped-repair"]
         ws_i2 = tmp_path / "i2"
         ws_i2.mkdir()
