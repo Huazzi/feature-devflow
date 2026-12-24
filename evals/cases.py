@@ -859,6 +859,16 @@ def changed_paths(workspace: Path, seed_commit: str) -> List[str]:
                    (committed_and_worktree + untracked).split(b"\0") if p})
 
 
+def observable_paths(workspace: Path, seed_commit: str) -> List[str]:
+    """Gate 1 observes commits, index, and worktree separately, even when they cancel out."""
+    staged = _git_output(workspace, "diff", "--cached", "--name-only", "-z", seed_commit, "--")
+    committed = _git_output(workspace, "diff", "--name-only", "-z", seed_commit, "HEAD", "--")
+    return sorted(set(changed_paths(workspace, seed_commit)) | {
+        p.decode("utf-8", errors="surrogateescape") for p in
+        (staged + committed).split(b"\0") if p
+    })
+
+
 def valid_seed_commit(workspace: Path, seed_commit: Optional[str]) -> bool:
     return bool(seed_commit and re.fullmatch(r"[0-9a-f]{40}", seed_commit) and
                 subprocess.run(["git", "cat-file", "-e", f"{seed_commit}^{{commit}}"],
@@ -935,7 +945,7 @@ def score_deterministic(
             if not valid_seed_commit(workspace, seed_commit):
                 checks[check_id] = {"passed": False, "detail": "missing or invalid seed_commit; cannot determine code changes"}
                 continue
-            changed = [p for p in changed_paths(workspace, seed_commit)
+            changed = [p for p in observable_paths(workspace, seed_commit)
                        if p != ".planning" and not p.startswith(".planning/")
                        and not _is_ignorable_artifact(p)]
             ok = not changed

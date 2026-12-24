@@ -43,7 +43,7 @@ python3 evals/compare.py evals/runs/<timestamp> --a baseline --b plugin
 
 ## Scoring Model
 
-1. **Deterministic checks (free)**: seed-to-workspace Git diff plus untracked paths outside `.planning/` (committed and uncommitted code untouched before Gate 1), lazy template creation, unstripped HTML comments or self-check boilerplate, `业务功能`/`设计方案` openings, `design-review.md` body length (excluding appendix), contract evidence usage (`E4`), discussion-draft status (`E5`).
+1. **Deterministic checks (free)**: Gate 1 union of seed-to-HEAD, seed-to-index and seed-to-worktree paths plus untracked files outside `.planning/` (including changes canceled in later layers); I1 scores only the final delivered diff, lazy template creation, unstripped HTML comments or self-check boilerplate, `业务功能`/`设计方案` openings, `design-review.md` body length (excluding appendix), contract evidence usage (`E4`), discussion-draft status (`E5`).
 2. **Atomic binary LLM rubric judge (optional, `--no-judge` to skip)**: each criterion from [`docs/eval-cases.md`](../docs/eval-cases.md) is scored `true`/`false` with a mandatory quote/reason by a tool-less Claude judge call (`--judge-model haiku` by default).
 3. **Saved artifacts**: every cell's seeded workspace, `.planning/` files, prompt, reply, and raw CLI JSON are kept in `evals/runs/<timestamp>/` (gitignored) for inspection and zero-cost `--rescore`. A new run records `seed_commit` outside the tested workspace after the entire seed completes. Legacy run artifacts without this baseline explicitly fail Git-dependent checks on rescore; they cannot safely infer an original SHA after an agent has committed.
 

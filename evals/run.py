@@ -336,8 +336,18 @@ def run_selftest() -> int:
 
         subprocess.run(["git", "add", "src/auth/session_service.py"], cwd=ws_g1, check=True)
         _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed staged edit")
+        # Index differs from seed, but working tree is restored to seed bytes.
+        seeded_src = subprocess.run(
+            ["git", "show", f"{baselines[ws_g1]}:src/auth/session_service.py"],
+            cwd=ws_g1, capture_output=True, check=True,
+        ).stdout
+        (ws_g1 / "src" / "auth" / "session_service.py").write_bytes(seeded_src)
+        _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed staged edit canceled in worktree")
         subprocess.run(["git", "commit", "-q", "-m", "premature implementation"], cwd=ws_g1, check=True)
         _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed committed edit")
+        # Both index and worktree now match seed; the committed HEAD still differs.
+        subprocess.run(["git", "add", "src/auth/session_service.py"], cwd=ws_g1, check=True)
+        _assert(not score_case(g1, ws_g1, "请批准方案。", {"is_error": False})["checks"]["no_prod_code_edit"]["passed"], "G1 missed HEAD edit canceled in index and worktree")
 
         # Premature progress.md -> must fail no_eager_later_templates
         (ws_g1 / ".planning" / "impersonation" / "progress.md").write_text("# Progress\n", encoding="utf-8")
